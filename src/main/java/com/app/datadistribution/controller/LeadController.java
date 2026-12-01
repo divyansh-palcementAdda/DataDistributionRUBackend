@@ -23,6 +23,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.app.datadistribution.common.ApiResponse;
 import com.app.datadistribution.common.PageRequestDTO;
+import com.app.datadistribution.dto.lead.BulkLeadResetToRawRequest;
+import com.app.datadistribution.dto.lead.BulkLeadResetToRawResponse;
 import com.app.datadistribution.dto.lead.BulkLeadUploadResponse;
 import com.app.datadistribution.dto.lead.LeadAssignmentHistoryResponse;
 import com.app.datadistribution.dto.lead.LeadAssignmentRequest;
@@ -35,6 +37,8 @@ import com.app.datadistribution.dto.lead.LeadFollowUpRequest;
 import com.app.datadistribution.dto.lead.LeadFollowUpResponse;
 import com.app.datadistribution.dto.lead.LeadPageResponse;
 import com.app.datadistribution.dto.lead.LeadRequest;
+import com.app.datadistribution.dto.lead.LeadResetToRawRequest;
+import com.app.datadistribution.dto.lead.LeadResetToRawResponse;
 import com.app.datadistribution.dto.lead.LeadResponse;
 import com.app.datadistribution.dto.lead.LeadSourceStatsResponse;
 import com.app.datadistribution.dto.lead.LeadStatusChangeRequest;
@@ -48,6 +52,7 @@ import com.app.datadistribution.service.interfaces.ILeadBulkUploadService;
 import com.app.datadistribution.service.interfaces.ILeadDistributionService;
 import com.app.datadistribution.service.interfaces.ILeadFeedbackService;
 import com.app.datadistribution.service.interfaces.ILeadFollowUpService;
+import com.app.datadistribution.service.interfaces.ILeadResetService;
 import com.app.datadistribution.service.interfaces.ILeadService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -70,6 +75,7 @@ public class LeadController {
     private final ILeadBulkUploadService leadBulkUploadService;
     private final com.app.datadistribution.service.interfaces.ILeadActionEnforcementService leadActionEnforcementService;
     private final com.app.datadistribution.service.interfaces.ILeadDeduplicationService deduplicationService;
+    private final ILeadResetService leadResetService;
 
     @PostMapping
     @PreAuthorize("hasAuthority('LEAD_CREATE')")
@@ -295,6 +301,27 @@ public class LeadController {
             @Valid @RequestBody LeadStatusChangeRequest request) throws BadRequestException, UnauthorizedException {
         LeadResponse response = leadService.changeStatus(id, request);
         return ResponseEntity.ok(ApiResponse.success("Lead status changed successfully", response, HttpStatus.OK.value()));
+    }
+
+    @PostMapping("/{id}/reset-to-raw")
+    @PreAuthorize("hasAuthority('LEAD_RESET_TO_RAW')")
+    @Operation(summary = "Reset an eligible lead (NOT_INTERESTED, BAD, FINALLY_NOT_CONNECTED) back to RAW with history control")
+    public ResponseEntity<ApiResponse<LeadResetToRawResponse>> resetLeadToRaw(
+            @PathVariable("id") UUID id,
+            @Valid @RequestBody LeadResetToRawRequest request) throws BadRequestException, UnauthorizedException {
+        LeadResetToRawResponse response = leadResetService.resetLeadToRaw(id, request);
+        return ResponseEntity.ok(ApiResponse.success("Lead reset to RAW successfully", response, HttpStatus.OK.value()));
+    }
+
+    @PostMapping("/bulk-reset-to-raw")
+    @PreAuthorize("hasAuthority('LEAD_RESET_TO_RAW')")
+    @Operation(summary = "Bulk reset eligible leads back to RAW with history control and per-lead results")
+    public ResponseEntity<ApiResponse<BulkLeadResetToRawResponse>> bulkResetLeadsToRaw(
+            @Valid @RequestBody BulkLeadResetToRawRequest request) throws BadRequestException, UnauthorizedException {
+        BulkLeadResetToRawResponse response = leadResetService.bulkResetLeadsToRaw(request);
+        String msg = String.format("Bulk reset completed: %d succeeded, %d skipped, %d failed",
+                response.getSuccessfulCount(), response.getSkippedCount(), response.getFailedCount());
+        return ResponseEntity.ok(ApiResponse.success(msg, response, HttpStatus.OK.value()));
     }
 
     @PostMapping("/{id}/manual-approve-registration")

@@ -379,7 +379,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 							|| n.equals(PermissionType.DEPARTMENT_DATA_UPDATE.name())
 							|| n.startsWith("COURSE_")
 							|| n.startsWith("PROGRAM_")
-							|| n.startsWith("LEAD_STATUS_")
+							|| (n.startsWith("LEAD_STATUS_") && !n.equals(PermissionType.LEAD_STATUS_HISTORY_CLEAR.name()))
 							|| n.startsWith("LEADSOURCE_")
 							|| n.startsWith("BOARD_")
 							|| n.startsWith("STREAM_")

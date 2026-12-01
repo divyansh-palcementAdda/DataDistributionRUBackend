@@ -210,6 +210,19 @@ class DatabaseSeederTest {
         assertTrue(admin.getPermissions().size() > 0, "ADMIN should have permissions");
         assertTrue(hod.getPermissions().size() > 0, "HOD should have permissions");
         assertTrue(counselor.getPermissions().size() > 0, "COUNSELOR should have permissions");
+
+        assertTrue(admin.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_RESET_TO_RAW.name().equals(p.getName())),
+                "ADMIN should have LEAD_RESET_TO_RAW");
+        assertTrue(admin.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_STATUS_HISTORY_CLEAR.name().equals(p.getName())),
+                "ADMIN should have LEAD_STATUS_HISTORY_CLEAR");
+        assertFalse(hod.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_RESET_TO_RAW.name().equals(p.getName())),
+                "HOD should NOT have LEAD_RESET_TO_RAW");
+        assertFalse(hod.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_STATUS_HISTORY_CLEAR.name().equals(p.getName())),
+                "HOD should NOT have LEAD_STATUS_HISTORY_CLEAR");
+        assertFalse(counselor.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_RESET_TO_RAW.name().equals(p.getName())),
+                "COUNSELOR should NOT have LEAD_RESET_TO_RAW");
+        assertFalse(counselor.getPermissions().stream().anyMatch(p -> PermissionType.LEAD_STATUS_HISTORY_CLEAR.name().equals(p.getName())),
+                "COUNSELOR should NOT have LEAD_STATUS_HISTORY_CLEAR");
     }
 
     @Test

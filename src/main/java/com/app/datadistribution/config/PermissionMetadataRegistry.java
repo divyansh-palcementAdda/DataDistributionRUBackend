@@ -149,6 +149,8 @@ public final class PermissionMetadataRegistry {
         reg(map, PermissionType.LEAD_REGISTERED_COURSE_UPDATE, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Update registered courses on a lead");
         reg(map, PermissionType.LEAD_MANDATORY_ACTION_VIEW, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View mandatory lead action enforcement status");
         reg(map, PermissionType.LEAD_MANDATORY_ACTION_MANAGE, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.MANAGE, "Manage and configure mandatory lead action enforcement rules");
+        reg(map, PermissionType.LEAD_RESET_TO_RAW, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Reset Lead to RAW - Allows authorized users to reset eligible leads to RAW.");
+        reg(map, PermissionType.LEAD_STATUS_HISTORY_CLEAR, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.DELETE, "Clear Lead Status History - Allows authorized users to clear the complete status history while resetting a lead to RAW.");
 
         // Follow Up
         reg(map, PermissionType.FOLLOWUP_VIEW, PermissionEntity.FOLLOW_UP, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View scheduled follow-ups");
