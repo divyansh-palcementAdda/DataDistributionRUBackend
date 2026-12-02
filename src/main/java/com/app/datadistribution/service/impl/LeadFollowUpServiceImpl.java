@@ -596,16 +596,40 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
 
         User currentUser = getCurrentUserEntity();
 
-        // 1. Validate assigned user (or admin/hod)
-        boolean isAssignedUser = (lead.getAssignedTo() != null && currentUser != null && lead.getAssignedTo().getId().equals(currentUser.getId()))
-                || (followUp.getAssignedTo() != null && currentUser != null && followUp.getAssignedTo().getId().equals(currentUser.getId()));
+        // 1. Verify the caller has read access to the underlying lead
         UserDataScope dataScope = leadDataScopeService.getCurrentUserScope();
-        boolean isPrivileged = dataScope != null && (dataScope.isAdmin() || dataScope.isHod());
-        if (!isAssignedUser && !isPrivileged) {
-            throw new UnauthorizedException("Only the assigned counselor can open and complete this follow-up.");
+        leadDataScopeService.validateLeadReadAccess(lead, dataScope);
+
+        // 2. Only the strictly assigned user (followUp.assignedTo, falling back to lead.assignedTo)
+        // may automatically complete a follow-up by opening it. Admin/HOD or unassigned viewers
+        // must never trigger completion.
+        User effectiveAssignee = followUp.getAssignedTo() != null ? followUp.getAssignedTo() : lead.getAssignedTo();
+        boolean isAssignedUser = effectiveAssignee != null
+                && currentUser != null
+                && effectiveAssignee.getId() != null
+                && effectiveAssignee.getId().equals(currentUser.getId());
+
+        if (!isAssignedUser) {
+            log.info("Follow-up {} opened without auto-completion by unassigned user {} (effective assignee: {})",
+                    followUp.getId(),
+                    currentUser != null ? currentUser.getUsername() : "unknown",
+                    effectiveAssignee != null ? effectiveAssignee.getUsername() : "UNASSIGNED");
+            com.app.datadistribution.dto.lead.LeadActionEnforcementDTO enforcement =
+                    leadActionEnforcementService.checkActionEnforcement(lead, currentUser);
+            return com.app.datadistribution.dto.lead.FollowUpOpenResponseDTO.builder()
+                    .followUpId(followUp.getId())
+                    .leadId(lead.getId())
+                    .status(followUp.getStatus())
+                    .completed(followUp.isCompleted())
+                    .completedAt(followUp.getCompletedAt())
+                    .autoCompleted(false)
+                    .message("Follow-up opened without auto-completion: only the assigned user can auto-complete a follow-up")
+                    .leadActionRequired(enforcement.isRestricted())
+                    .actionEnforcement(enforcement)
+                    .build();
         }
 
-        // 2. Validate follow-up is for today (Asia/Kolkata timezone)
+        // 3. Validate follow-up is for today (Asia/Kolkata timezone)
         java.time.ZoneId businessZone = java.time.ZoneId.of("Asia/Kolkata");
         LocalDate today = LocalDate.now(businessZone);
         if (followUp.getFollowUpDate() == null) {
@@ -638,6 +662,8 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
                     .status(followUp.getStatus())
                     .completed(true)
                     .completedAt(followUp.getCompletedAt())
+                    .autoCompleted(false)
+                    .message("Follow-up already completed")
                     .leadActionRequired(enforcement.isRestricted())
                     .actionEnforcement(enforcement)
                     .build();
@@ -688,6 +714,8 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
                 .status(saved.getStatus())
                 .completed(saved.isCompleted())
                 .completedAt(saved.getCompletedAt())
+                .autoCompleted(true)
+                .message("Follow-up opened and marked as completed")
                 .leadActionRequired(enforcement.isRestricted())
                 .actionEnforcement(enforcement)
                 .build();

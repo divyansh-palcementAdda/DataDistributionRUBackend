@@ -29,6 +29,8 @@ public class FollowUpResponseDTO {
     private boolean completed;
     private LocalDateTime completedAt;
     private UserSummaryResponse createdBy;
+    private UserSummaryResponse assignedTo;
+    private UUID leadAssignedToId;
     private LeadStatusResponse leadStatus;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

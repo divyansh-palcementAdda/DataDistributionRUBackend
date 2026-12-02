@@ -28,6 +28,10 @@ public class FollowUpOpenResponseDTO {
 
     private LocalDateTime completedAt;
 
+    private boolean autoCompleted;
+
+    private String message;
+
     private boolean leadActionRequired;
 
     private LeadActionEnforcementDTO actionEnforcement;

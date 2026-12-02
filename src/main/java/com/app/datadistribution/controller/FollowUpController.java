@@ -100,11 +100,16 @@ public class FollowUpController {
 
     @PostMapping("/{id}/open")
     @PreAuthorize("hasAuthority('FOLLOW_UP_OPEN') or hasAuthority('FOLLOWUP_VIEW') or hasAuthority('LEAD_READ')")
-    @Operation(summary = "Open a follow-up and automatically mark it completed if scheduled for today")
+    @Operation(summary = "Open a follow-up and automatically mark it completed if scheduled for today and opened by the assigned user")
     public ResponseEntity<ApiResponse<com.app.datadistribution.dto.lead.FollowUpOpenResponseDTO>> openFollowUp(
             @PathVariable("id") UUID id) throws UnauthorizedException, BadRequestException {
         com.app.datadistribution.dto.lead.FollowUpOpenResponseDTO response = leadFollowUpService.openFollowUp(id);
-        return ResponseEntity.ok(ApiResponse.success("Follow-up opened and marked as completed", response, HttpStatus.OK.value()));
+        String msg = response != null && response.getMessage() != null
+                ? response.getMessage()
+                : (response != null && response.isAutoCompleted()
+                        ? "Follow-up opened and marked as completed"
+                        : "Follow-up opened");
+        return ResponseEntity.ok(ApiResponse.success(msg, response, HttpStatus.OK.value()));
     }
 
     @PatchMapping("/{id}/cancel")

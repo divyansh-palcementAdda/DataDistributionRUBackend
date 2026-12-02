@@ -431,7 +431,187 @@ public class LeadActionEnforcementServiceTest {
 
         assertEquals(FollowUpStatus.COMPLETED, response.getStatus());
         assertTrue(response.isCompleted());
+        assertFalse(response.isAutoCompleted());
         assertEquals(completedAt, response.getCompletedAt());
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+    }
+
+    private void mockAuthenticatedUser(User user, UserDataScope scope) throws UnauthorizedException, BadRequestException {
+        SecurityContext securityContext = mock(SecurityContext.class);
+        Authentication authentication = mock(Authentication.class);
+        lenient().when(authentication.isAuthenticated()).thenReturn(true);
+        lenient().when(authentication.getName()).thenReturn(user.getUsername());
+        lenient().when(authentication.getPrincipal()).thenReturn(user.getUsername());
+        lenient().when(securityContext.getAuthentication()).thenReturn(authentication);
+        SecurityContextHolder.setContext(securityContext);
+
+        lenient().when(userRepository.findByUsername(user.getUsername())).thenReturn(Optional.of(user));
+        lenient().when(leadDataScopeService.getCurrentUserScope()).thenReturn(scope);
+    }
+
+    @Test
+    @DisplayName("Case 18: Unassigned Admin opens counselor's today follow-up -> NOT marked completed")
+    void testCase18_UnassignedAdminOpensFollowUp_NotMarkedCompleted() throws Exception {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LeadFollowUp todayFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(today.atTime(10, 0))
+                .status(FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(counselor)
+                .build();
+        todayFollowUp.setId(UUID.randomUUID());
+
+        mockAuthenticatedUser(admin, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.SYSTEM)
+                .userId(admin.getId())
+                .isAdmin(true)
+                .build());
+        when(leadFollowUpRepository.findById(todayFollowUp.getId())).thenReturn(Optional.of(todayFollowUp));
+
+        FollowUpOpenResponseDTO response = followUpService.openFollowUp(todayFollowUp.getId());
+
+        assertEquals(FollowUpStatus.PENDING, response.getStatus());
+        assertFalse(response.isCompleted());
+        assertFalse(response.isAutoCompleted());
+        assertNull(response.getCompletedAt());
+        assertFalse(response.isLeadActionRequired());
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+        verify(leadRepository, never()).save(any(Lead.class));
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("Case 19: Unassigned HOD opens counselor's today follow-up -> NOT marked completed")
+    void testCase19_UnassignedHodOpensFollowUp_NotMarkedCompleted() throws Exception {
+        Role hodRole = Role.builder().name(RoleType.HOD.name()).build();
+        User hod = User.builder()
+                .firstName("Dept")
+                .lastName("Hod")
+                .username("hod1")
+                .roles(Set.of(hodRole))
+                .build();
+        hod.setId(UUID.randomUUID());
+
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LeadFollowUp todayFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(today.atTime(10, 0))
+                .status(FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(counselor)
+                .build();
+        todayFollowUp.setId(UUID.randomUUID());
+
+        mockAuthenticatedUser(hod, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.DEPARTMENT)
+                .userId(hod.getId())
+                .isHod(true)
+                .build());
+        when(leadFollowUpRepository.findById(todayFollowUp.getId())).thenReturn(Optional.of(todayFollowUp));
+
+        FollowUpOpenResponseDTO response = followUpService.openFollowUp(todayFollowUp.getId());
+
+        assertEquals(FollowUpStatus.PENDING, response.getStatus());
+        assertFalse(response.isCompleted());
+        assertFalse(response.isAutoCompleted());
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("Case 20: Unassigned lead and unassigned follow-up opened by Admin -> NOT marked completed")
+    void testCase20_UnassignedLeadAndFollowUp_NotMarkedCompleted() throws Exception {
+        lead.setAssignedTo(null);
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LeadFollowUp unassignedFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(today.atTime(11, 0))
+                .status(FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(null)
+                .build();
+        unassignedFollowUp.setId(UUID.randomUUID());
+
+        mockAuthenticatedUser(admin, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.SYSTEM)
+                .userId(admin.getId())
+                .isAdmin(true)
+                .build());
+        when(leadFollowUpRepository.findById(unassignedFollowUp.getId())).thenReturn(Optional.of(unassignedFollowUp));
+
+        FollowUpOpenResponseDTO response = followUpService.openFollowUp(unassignedFollowUp.getId());
+
+        assertEquals(FollowUpStatus.PENDING, response.getStatus());
+        assertFalse(response.isCompleted());
+        assertFalse(response.isAutoCompleted());
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+    }
+
+    @Test
+    @DisplayName("Case 21: Follow-up reassigned to otherCounselor -> previous lead owner cannot auto-complete, new assignee can")
+    void testCase21_ReassignedFollowUp_OnlyEffectiveAssigneeCompletes() throws Exception {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        // Lead still references counselor, but follow-up is reassigned to otherCounselor
+        lead.setAssignedTo(counselor);
+        LeadFollowUp reassignedFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(today.atTime(14, 0))
+                .status(FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(otherCounselor)
+                .build();
+        reassignedFollowUp.setId(UUID.randomUUID());
+
+        when(leadFollowUpRepository.findById(reassignedFollowUp.getId())).thenReturn(Optional.of(reassignedFollowUp));
+
+        // 1) counselor (not the follow-up assignee) opens -> NOT marked completed
+        FollowUpOpenResponseDTO nonAssigneeResponse = followUpService.openFollowUp(reassignedFollowUp.getId());
+        assertEquals(FollowUpStatus.PENDING, nonAssigneeResponse.getStatus());
+        assertFalse(nonAssigneeResponse.isCompleted());
+        assertFalse(nonAssigneeResponse.isAutoCompleted());
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+
+        // 2) otherCounselor (the effective follow-up assignee) opens -> marked COMPLETED
+        mockAuthenticatedUser(otherCounselor, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.SELF)
+                .userId(otherCounselor.getId())
+                .isCounsellor(true)
+                .build());
+        when(leadFollowUpRepository.save(any(LeadFollowUp.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(leadRepository.save(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FollowUpOpenResponseDTO assigneeResponse = followUpService.openFollowUp(reassignedFollowUp.getId());
+        assertEquals(FollowUpStatus.COMPLETED, assigneeResponse.getStatus());
+        assertTrue(assigneeResponse.isCompleted());
+        assertTrue(assigneeResponse.isAutoCompleted());
+        assertNotNull(assigneeResponse.getCompletedAt());
+    }
+
+    @Test
+    @DisplayName("Case 22: Unauthorized user without lead read scope -> throws UnauthorizedException")
+    void testCase22_UnauthorizedUserWithoutReadScope_ThrowsUnauthorizedException() throws Exception {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LeadFollowUp todayFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(today.atTime(10, 0))
+                .status(FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(counselor)
+                .build();
+        todayFollowUp.setId(UUID.randomUUID());
+
+        UserDataScope otherScope = UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.SELF)
+                .userId(otherCounselor.getId())
+                .isCounsellor(true)
+                .build();
+        mockAuthenticatedUser(otherCounselor, otherScope);
+        when(leadFollowUpRepository.findById(todayFollowUp.getId())).thenReturn(Optional.of(todayFollowUp));
+        doThrow(new UnauthorizedException("Access denied: Lead is not assigned to you"))
+                .when(leadDataScopeService).validateLeadReadAccess(lead, otherScope);
+
+        assertThrows(UnauthorizedException.class, () -> followUpService.openFollowUp(todayFollowUp.getId()));
         verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
     }
 }

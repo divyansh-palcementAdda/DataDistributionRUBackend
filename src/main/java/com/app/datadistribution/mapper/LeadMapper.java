@@ -322,10 +322,12 @@ public interface LeadMapper {
 
     // --- FollowUpResponseDTO ---
     @Mapping(source = "createdByUser", target = "createdBy")
+    @Mapping(source = "assignedTo", target = "assignedTo")
     @Mapping(source = "lead.id", target = "leadId")
     @Mapping(source = "lead.leadCode", target = "leadCode")
     @Mapping(source = "lead.fullName", target = "leadFullName")
     @Mapping(source = "lead.currentStatus", target = "leadStatus")
+    @Mapping(source = "lead.assignedTo.id", target = "leadAssignedToId")
     FollowUpResponseDTO toFollowUpResponseDto(LeadFollowUp followUp);
 
     // --- FeedbackResponseDTO ---
