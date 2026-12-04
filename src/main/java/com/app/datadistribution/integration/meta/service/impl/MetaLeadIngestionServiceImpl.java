@@ -25,6 +25,7 @@ import com.app.datadistribution.entity.Program;
 import com.app.datadistribution.entity.User;
 import com.app.datadistribution.enums.RoleType;
 import com.app.datadistribution.integration.meta.config.MetaProperties;
+import com.app.datadistribution.integration.meta.dto.MetaAdDTO;
 import com.app.datadistribution.integration.meta.dto.MetaLeadFieldDataDTO;
 import com.app.datadistribution.integration.meta.dto.MetaLeadResponseDTO;
 import com.app.datadistribution.integration.meta.dto.MetaWebhookPayloadDTO;
@@ -126,29 +127,91 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
                 throw new RuntimeException("Null response received from Meta Graph API for leadgen_id: " + event.getLeadgenId());
             }
 
-            // Retrieve campaign name: use leadDto if present, else fallback to Graph API lookup via campaignId or adId
-            String effectiveCampaignId = leadDto.getCampaignId() != null ? leadDto.getCampaignId() : event.getCampaignId();
-            String effectiveAdId = leadDto.getAdId() != null ? leadDto.getAdId() : event.getAdId();
-            String campaignName = leadDto.getCampaignName();
-            if (campaignName == null || campaignName.isBlank()) {
-                campaignName = metaGraphApiService.retrieveCampaignName(effectiveCampaignId, effectiveAdId);
+            // Retrieve missing metadata (ad name, adset name, campaign name, form name) safely without failing lead ingestion
+            String effectiveCampaignId = nonBlank(leadDto.getCampaignId(), event.getCampaignId());
+            String effectiveAdId = nonBlank(leadDto.getAdId(), event.getAdId());
+            String effectiveFormId = nonBlank(leadDto.getFormId(), event.getFormId());
+            String adName = nonBlank(leadDto.getAdName(), event.getAdName());
+            String adsetName = nonBlank(leadDto.getAdsetName(), event.getAdsetName());
+            String campaignName = nonBlank(leadDto.getCampaignName(), event.getCampaignName());
+            String formName = nonBlank(leadDto.getFormName(), event.getFormName());
+            List<String> metadataFailures = new ArrayList<>();
+
+            if (effectiveAdId != null && (adName == null || campaignName == null || adsetName == null)) {
+                try {
+                    MetaAdDTO adMeta = metaGraphApiService.retrieveAdMetadata(effectiveAdId);
+                    if (adMeta != null) {
+                        if (adName == null && adMeta.getName() != null && !adMeta.getName().isBlank()) {
+                            adName = adMeta.getName().trim();
+                            log.info("Ad metadata retrieved for ad_id {}: '{}'", effectiveAdId, adName);
+                        }
+                        if (adsetName == null && adMeta.getAdset() != null && adMeta.getAdset().getName() != null && !adMeta.getAdset().getName().isBlank()) {
+                            adsetName = adMeta.getAdset().getName().trim();
+                        }
+                        if (adMeta.getCampaign() != null) {
+                            if (effectiveCampaignId == null && adMeta.getCampaign().getId() != null) {
+                                effectiveCampaignId = adMeta.getCampaign().getId().trim();
+                            }
+                            if (campaignName == null && adMeta.getCampaign().getName() != null && !adMeta.getCampaign().getName().isBlank()) {
+                                campaignName = adMeta.getCampaign().getName().trim();
+                                log.info("Campaign metadata retrieved via ad_id {}: '{}'", effectiveAdId, campaignName);
+                            }
+                        }
+                    } else if (adName == null) {
+                        String fetchedAdName = metaGraphApiService.retrieveAdName(effectiveAdId);
+                        if (fetchedAdName != null && !fetchedAdName.isBlank()) {
+                            adName = fetchedAdName.trim();
+                            log.info("Ad metadata retrieved for ad_id {}: '{}'", effectiveAdId, adName);
+                        }
+                    }
+                } catch (Exception ex) {
+                    log.warn("Non-fatal Meta ad metadata enrichment failure for ad_id {}: {}", effectiveAdId, ex.getMessage());
+                    metadataFailures.add("ad_metadata: " + ex.getMessage());
+                }
+            }
+
+            if (campaignName == null && (effectiveCampaignId != null || effectiveAdId != null)) {
+                try {
+                    campaignName = nonBlank(metaGraphApiService.retrieveCampaignName(effectiveCampaignId, effectiveAdId), null);
+                    if (campaignName != null) {
+                        log.info("Campaign metadata retrieved for campaign_id {}: '{}'", effectiveCampaignId, campaignName);
+                    }
+                } catch (Exception ex) {
+                    log.warn("Non-fatal Meta campaign metadata enrichment failure for campaign_id {}: {}", effectiveCampaignId, ex.getMessage());
+                    metadataFailures.add("campaign_metadata: " + ex.getMessage());
+                }
+            }
+
+            if (formName == null && effectiveFormId != null) {
+                try {
+                    formName = nonBlank(metaGraphApiService.retrieveFormName(effectiveFormId), null);
+                    if (formName != null) {
+                        log.info("Form metadata retrieved for form_id {}: '{}'", effectiveFormId, formName);
+                    }
+                } catch (Exception ex) {
+                    log.warn("Non-fatal Meta form metadata enrichment failure for form_id {}: {}", effectiveFormId, ex.getMessage());
+                    metadataFailures.add("form_metadata: " + ex.getMessage());
+                }
             }
 
             // Enrich event metadata
-            if ((event.getAdId() == null || event.getAdId().isBlank()) && leadDto.getAdId() != null) {
-                event.setAdId(leadDto.getAdId());
+            if ((event.getAdId() == null || event.getAdId().isBlank()) && effectiveAdId != null) {
+                event.setAdId(effectiveAdId);
             }
-            if ((event.getAdName() == null || event.getAdName().isBlank()) && leadDto.getAdName() != null) {
-                event.setAdName(leadDto.getAdName());
+            if ((event.getAdName() == null || event.getAdName().isBlank()) && adName != null) {
+                event.setAdName(adName);
             }
             if ((event.getAdgroupId() == null || event.getAdgroupId().isBlank()) && leadDto.getAdsetId() != null) {
                 event.setAdgroupId(leadDto.getAdsetId());
             }
-            if ((event.getAdsetName() == null || event.getAdsetName().isBlank()) && leadDto.getAdsetName() != null) {
-                event.setAdsetName(leadDto.getAdsetName());
+            if ((event.getAdsetName() == null || event.getAdsetName().isBlank()) && adsetName != null) {
+                event.setAdsetName(adsetName);
             }
-            if ((event.getFormId() == null || event.getFormId().isBlank()) && leadDto.getFormId() != null) {
-                event.setFormId(leadDto.getFormId());
+            if ((event.getFormId() == null || event.getFormId().isBlank()) && effectiveFormId != null) {
+                event.setFormId(effectiveFormId);
+            }
+            if ((event.getFormName() == null || event.getFormName().isBlank()) && formName != null) {
+                event.setFormName(formName);
             }
             if ((event.getCampaignId() == null || event.getCampaignId().isBlank()) && effectiveCampaignId != null) {
                 event.setCampaignId(effectiveCampaignId);
@@ -156,6 +219,7 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
             if ((event.getCampaignName() == null || event.getCampaignName().isBlank()) && campaignName != null) {
                 event.setCampaignName(campaignName);
             }
+            event.setMetadataError(metadataFailures.isEmpty() ? null : String.join(" | ", metadataFailures));
 
             // 2. Parse field_data
             Map<String, String> fieldMap = new HashMap<>();
@@ -181,9 +245,16 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
             String city = extractField(fieldMap, "city");
             String state = extractField(fieldMap, "state");
 
-            // 4. Intelligent Academic Resolution using Campaign Name & Form field_data (Phase 2 & Phase 5)
+            // 4. Dynamic Course Master Resolution: FORM_ANSWER -> AD_NAME -> CAMPAIGN_NAME -> UNRESOLVED
             MetaCampaignCourseResolver.MetaCourseResolutionResult courseResolution =
-                    metaCampaignCourseResolver.resolve(campaignName, leadDto.getFieldData());
+                    (adName == null && formName == null)
+                            ? metaCampaignCourseResolver.resolve(campaignName, leadDto.getFieldData())
+                            : metaCampaignCourseResolver.resolve(campaignName, adName, formName, leadDto.getFieldData());
+
+            if (courseResolution == null) {
+                courseResolution = MetaCampaignCourseResolver.MetaCourseResolutionResult.noMatch(
+                        "Course resolution returned null", null, null, Collections.emptyList(), false);
+            }
 
             UUID resolvedCourseId = null;
             String resolvedCourseName = null;
@@ -212,12 +283,14 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
                 }
             }
 
-            // Enrich event with audit and traceability fields (Phase 8)
+            // Enrich event with audit and traceability fields
             event.setCourseQuestion(courseResolution.getCourseQuestion());
             event.setCourseAnswer(courseResolution.getCourseAnswer());
             event.setResolvedCourseId(resolvedCourseId);
             event.setMappingMethod(courseResolution.getMappingMethod() != null ? courseResolution.getMappingMethod().name() : "UNRESOLVED");
-            event.setMappingReason(courseResolution.getMappingReason());
+            event.setResolutionConfidence(courseResolution.getConfidence() != null ? courseResolution.getConfidence().name() : null);
+            String reasonText = courseResolution.getMappingReason();
+            event.setMappingReason(reasonText != null && reasonText.length() > 500 ? reasonText.substring(0, 500) : reasonText);
 
             // 5. Source attribution
             List<UUID> leadSourceIds = resolveMetaLeadSource(leadDto.getPlatform());
@@ -226,17 +299,18 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
             String sourceDetails = String.format("Meta Lead ID: %s | Campaign: %s | Form: %s | Ad: %s",
                     event.getLeadgenId(),
                     campaignName != null ? campaignName : (effectiveCampaignId != null ? effectiveCampaignId : "N/A"),
-                    leadDto.getFormId() != null ? leadDto.getFormId() : "N/A",
-                    leadDto.getAdId() != null ? leadDto.getAdId() : "N/A");
+                    formName != null ? formName : (effectiveFormId != null ? effectiveFormId : "N/A"),
+                    adName != null ? adName : (effectiveAdId != null ? effectiveAdId : "N/A"));
 
             StringBuilder remarksBuilder = new StringBuilder();
             remarksBuilder.append("[Meta Lead Ads Integration]\n");
             remarksBuilder.append("Lead ID: ").append(event.getLeadgenId()).append("\n");
-            if (leadDto.getFormId() != null) remarksBuilder.append("Form ID: ").append(leadDto.getFormId()).append("\n");
-            if (leadDto.getAdId() != null) remarksBuilder.append("Ad ID: ").append(leadDto.getAdId()).append("\n");
-            if (leadDto.getAdName() != null) remarksBuilder.append("Ad Name: ").append(leadDto.getAdName()).append("\n");
+            if (effectiveFormId != null) remarksBuilder.append("Form ID: ").append(effectiveFormId).append("\n");
+            if (formName != null) remarksBuilder.append("Form Name: ").append(formName).append("\n");
+            if (effectiveAdId != null) remarksBuilder.append("Ad ID: ").append(effectiveAdId).append("\n");
+            if (adName != null) remarksBuilder.append("Ad Name: ").append(adName).append("\n");
             if (leadDto.getAdsetId() != null) remarksBuilder.append("Ad Set ID: ").append(leadDto.getAdsetId()).append("\n");
-            if (leadDto.getAdsetName() != null) remarksBuilder.append("Ad Set Name: ").append(leadDto.getAdsetName()).append("\n");
+            if (adsetName != null) remarksBuilder.append("Ad Set Name: ").append(adsetName).append("\n");
             if (effectiveCampaignId != null) remarksBuilder.append("Campaign ID: ").append(effectiveCampaignId).append("\n");
             if (campaignName != null) remarksBuilder.append("Campaign Name: ").append(campaignName).append("\n");
 
@@ -309,6 +383,13 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
                 Lead matchedLead = matchResult.getMatchedLead();
                 log.info("Meta lead matched existing lead {}: {} (match status: {})",
                         matchedLead.getLeadCode(), matchedLead.getFullName(), matchResult.getStatus());
+
+                boolean hasExistingCourses = matchedLead.getCourse() != null
+                        || (matchedLead.getInterestedCourses() != null && !matchedLead.getInterestedCourses().isEmpty());
+                if (hasExistingCourses) {
+                    log.info("Manual course assignment preserved for existing lead {}: existing course(s) retained",
+                            matchedLead.getLeadCode());
+                }
 
                 Lead updatedLead = deduplicationService.enrichAndSaveMatchedLead(
                         matchedLead,
@@ -526,5 +607,15 @@ public class MetaLeadIngestionServiceImpl implements IMetaLeadIngestionService {
                 .filter(u -> !u.isDeleted())
                 .or(() -> userRepository.findAll().stream().filter(u -> !u.isDeleted()).findFirst())
                 .orElse(null);
+    }
+
+    private String nonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary.trim();
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback.trim();
+        }
+        return null;
     }
 }

@@ -39,6 +39,9 @@ public class MetaWebhookEvent extends BaseEntity {
     @Column(name = "form_id", length = 64)
     private String formId;
 
+    @Column(name = "form_name", length = 255)
+    private String formName;
+
     @Column(name = "ad_id", length = 64)
     private String adId;
 
@@ -97,6 +100,12 @@ public class MetaWebhookEvent extends BaseEntity {
     @Column(name = "mapping_method", length = 50)
     private String mappingMethod;
 
-    @Column(name = "mapping_reason", length = 255)
+    @Column(name = "resolution_confidence", length = 32)
+    private String resolutionConfidence;
+
+    @Column(name = "mapping_reason", length = 500)
     private String mappingReason;
+
+    @Column(name = "metadata_error", columnDefinition = "TEXT")
+    private String metadataError;
 }

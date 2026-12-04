@@ -5,11 +5,13 @@ import com.app.datadistribution.dto.course.CoursePagedResponseDTO;
 import com.app.datadistribution.dto.course.CourseRequestDTO;
 import com.app.datadistribution.dto.course.CourseResponseDTO;
 import com.app.datadistribution.entity.Course;
+import com.app.datadistribution.entity.CourseAlias;
 import com.app.datadistribution.entity.CourseType;
 import com.app.datadistribution.enums.Status;
 import com.app.datadistribution.exception.DuplicateResourceException;
 import com.app.datadistribution.exception.ResourcesNotFoundException;
 import com.app.datadistribution.mapper.CourseMapper;
+import com.app.datadistribution.repository.CourseAliasRepository;
 import com.app.datadistribution.repository.CourseRepository;
 import com.app.datadistribution.repository.CourseTypeRepository;
 import com.app.datadistribution.service.interfaces.ICourseService;
@@ -38,6 +40,9 @@ public class CourseServiceImpl implements ICourseService {
     private final com.app.datadistribution.service.interfaces.ICourseUSPService courseUSPService;
     private final com.app.datadistribution.service.interfaces.ICourseCommunicationService courseCommunicationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CourseAliasRepository courseAliasRepository;
+
     @Override
     @Transactional
     public CourseResponseDTO create(CourseRequestDTO request) {
@@ -56,6 +61,7 @@ public class CourseServiceImpl implements ICourseService {
         course.setCourseType(courseType);
         
         Course saved = courseRepository.save(course);
+        syncCourseAliases(saved, request.getAliases());
         log.info("Created course: {} ({})", saved.getCourseName(), saved.getCourseCode());
         return enrichCourseResponse(courseMapper.toDto(saved), saved.getId());
     }
@@ -88,6 +94,7 @@ public class CourseServiceImpl implements ICourseService {
         course.setStatus(request.getStatus());
 
         Course updated = courseRepository.save(course);
+        syncCourseAliases(updated, request.getAliases());
         log.info("Updated course: {}", updated.getCourseCode());
         return enrichCourseResponse(courseMapper.toDto(updated), updated.getId());
     }
@@ -107,10 +114,60 @@ public class CourseServiceImpl implements ICourseService {
             dto.setImages(courseImageService.getImagesByCourseId(courseId, true));
             dto.setUsps(courseUSPService.getUSPsByCourseId(courseId, true));
             dto.setCommunicationConfig(courseCommunicationService.getCommunicationConfig(courseId));
+            if (courseAliasRepository != null) {
+                dto.setAliases(courseAliasRepository.findByCourseIdAndActiveTrueAndIsDeletedFalse(courseId).stream()
+                        .map(CourseAlias::getAliasName)
+                        .collect(Collectors.toList()));
+            }
         } catch (Exception e) {
             log.warn("Could not enrich course response for course {}: {}", courseId, e.getMessage());
         }
         return dto;
+    }
+
+    private void syncCourseAliases(Course course, List<String> rawAliases) {
+        if (courseAliasRepository == null || rawAliases == null) {
+            return;
+        }
+        List<CourseAlias> existing = courseAliasRepository.findByCourseIdAndIsDeletedFalse(course.getId());
+        for (CourseAlias old : existing) {
+            old.setDeleted(true);
+            old.setActive(false);
+        }
+        if (!existing.isEmpty()) {
+            courseAliasRepository.saveAll(existing);
+        }
+
+        java.util.Set<String> seenNormalized = new java.util.HashSet<>();
+        List<CourseAlias> toSave = new java.util.ArrayList<>();
+        for (String raw : rawAliases) {
+            if (raw == null || raw.isBlank()) continue;
+            String trimmed = raw.trim();
+            String norm = normalizeAliasText(trimmed);
+            if (norm.isEmpty() || !seenNormalized.add(norm)) continue;
+
+            if (courseAliasRepository.existsByNormalizedAliasAndIsDeletedFalseAndCourseIdNot(norm, course.getId())) {
+                throw new DuplicateResourceException("Course alias already assigned to another course: " + trimmed);
+            }
+            toSave.add(CourseAlias.builder()
+                    .course(course)
+                    .aliasName(trimmed)
+                    .normalizedAlias(norm)
+                    .active(true)
+                    .build());
+        }
+        if (!toSave.isEmpty()) {
+            courseAliasRepository.saveAll(toSave);
+        }
+    }
+
+    private String normalizeAliasText(String alias) {
+        return alias.toLowerCase(java.util.Locale.ROOT)
+                .replace('_', ' ')
+                .replace('-', ' ')
+                .replace('/', ' ')
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     @Override

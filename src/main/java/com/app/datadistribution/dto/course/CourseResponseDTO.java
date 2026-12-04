@@ -26,6 +26,7 @@ public class CourseResponseDTO {
     private Status status;
     private java.util.List<com.app.datadistribution.dto.courseimage.CourseImageDTO> images;
     private java.util.List<com.app.datadistribution.dto.courseusp.CourseUSPDTO> usps;
+    private java.util.List<String> aliases;
     private com.app.datadistribution.dto.communication.CourseCommunicationConfigDTO communicationConfig;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

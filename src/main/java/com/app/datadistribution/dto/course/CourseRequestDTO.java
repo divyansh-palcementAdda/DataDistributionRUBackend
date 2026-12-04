@@ -48,4 +48,6 @@ public class CourseRequestDTO {
     @NotNull(message = "Status is required")
     @Builder.Default
     private Status status = Status.ACTIVE;
+
+    private java.util.List<String> aliases;
 }

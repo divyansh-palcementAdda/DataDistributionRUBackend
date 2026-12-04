@@ -10,6 +10,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
 import com.app.datadistribution.integration.meta.config.MetaProperties;
+import com.app.datadistribution.integration.meta.dto.MetaAdDTO;
 import com.app.datadistribution.integration.meta.dto.MetaLeadResponseDTO;
 import com.app.datadistribution.integration.meta.exception.MetaGraphApiException;
 import com.app.datadistribution.integration.meta.service.impl.MetaGraphApiServiceImpl;
@@ -268,5 +269,57 @@ class MetaGraphApiServiceTest {
 
         assertThrows(IllegalStateException.class, () ->
                 graphApiService.retrieveLead(LEADGEN_ID));
+    }
+
+    @Test
+    @DisplayName("Ad & Form Metadata Enrichment: Retrieves and caches ad metadata (name, adset, campaign) and form name")
+    void shouldRetrieveAndCacheAdMetadataAndFormName() {
+        String adId = "AD_CACHE_001";
+        String adResponse = "{\"id\":\"AD_CACHE_001\",\"name\":\"MSc Food Technology Admission\","
+                + "\"adset\":{\"id\":\"ADSET_1\",\"name\":\"Indore PG Adset\"},"
+                + "\"campaign\":{\"id\":\"CAMP_1\",\"name\":\"RU_LG_MSc_Food_12-11-26\"}}";
+
+        mockServer.expect(requestTo(allOf(containsString("/v21.0/" + adId), containsString("fields=id,name,campaign"))))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer " + PAGE_ACCESS_TOKEN))
+                .andRespond(withSuccess(adResponse, MediaType.APPLICATION_JSON));
+
+        MetaAdDTO ad1 = graphApiService.retrieveAdMetadata(adId);
+        assertNotNull(ad1);
+        assertEquals("MSc Food Technology Admission", ad1.getName());
+        assertEquals("Indore PG Adset", ad1.getAdset().getName());
+        assertEquals("RU_LG_MSc_Food_12-11-26", ad1.getCampaign().getName());
+        mockServer.verify();
+
+        // Cached call does not hit Graph API again
+        MetaAdDTO ad2 = graphApiService.retrieveAdMetadata(adId);
+        assertEquals("MSc Food Technology Admission", ad2.getName());
+
+        // Form name lookup and cache
+        String formId = "FORM_CACHE_001";
+        String formResponse = "{\"id\":\"FORM_CACHE_001\",\"name\":\"PG Admissions Lead Form\"}";
+        mockServer.reset();
+        mockServer.expect(requestTo(allOf(containsString("/v21.0/" + formId), containsString("fields=id,name"))))
+                .andRespond(withSuccess(formResponse, MediaType.APPLICATION_JSON));
+
+        String f1 = graphApiService.retrieveFormName(formId);
+        assertEquals("PG Admissions Lead Form", f1);
+        mockServer.verify();
+
+        String f2 = graphApiService.retrieveFormName(formId);
+        assertEquals("PG Admissions Lead Form", f2);
+    }
+
+    @Test
+    @DisplayName("Safe Failure: Returns null when ad or form metadata lookup fails")
+    void shouldReturnNullSafelyOnAdOrFormLookupFailure() {
+        mockServer.expect(requestTo(containsString("AD_ERR"))).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        assertNull(graphApiService.retrieveAdMetadata("AD_ERR"));
+        mockServer.verify();
+
+        mockServer.reset();
+        mockServer.expect(requestTo(containsString("FORM_ERR"))).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        assertNull(graphApiService.retrieveFormName("FORM_ERR"));
+        mockServer.verify();
     }
 }

@@ -1,5 +1,6 @@
 package com.app.datadistribution.integration.meta.service.interfaces;
 
+import com.app.datadistribution.integration.meta.dto.MetaAdDTO;
 import com.app.datadistribution.integration.meta.dto.MetaLeadResponseDTO;
 
 public interface IMetaGraphApiService {
@@ -22,4 +23,29 @@ public interface IMetaGraphApiService {
      * @return The retrieved campaign name, or null if unavailable
      */
     String retrieveCampaignName(String campaignId, String adId);
+
+    /**
+     * Retrieves ad metadata (ad name, adset, campaign) from Meta Graph API using adId.
+     * Uses Caffeine caching and fails safely returning null if unavailable.
+     */
+    default MetaAdDTO retrieveAdMetadata(String adId) {
+        return null;
+    }
+
+    /**
+     * Retrieves the ad name from Meta Graph API using adId.
+     * Uses Caffeine caching and fails safely returning null if unavailable.
+     */
+    default String retrieveAdName(String adId) {
+        MetaAdDTO ad = retrieveAdMetadata(adId);
+        return ad != null ? ad.getName() : null;
+    }
+
+    /**
+     * Retrieves the leadgen form name from Meta Graph API using formId.
+     * Uses Caffeine caching and fails safely returning null if unavailable.
+     */
+    default String retrieveFormName(String formId) {
+        return null;
+    }
 }

@@ -19,5 +19,8 @@ public class MetaAdDTO {
 
     @JsonProperty("campaign")
     private MetaCampaignDTO campaign;
+
+    @JsonProperty("adset")
+    private MetaCampaignDTO adset;
 }
 

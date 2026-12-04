@@ -42,13 +42,23 @@ public class MetaGraphApiServiceImpl implements IMetaGraphApiService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
-    // In-memory Caffeine caches for campaign metadata with 2-hour TTL
+    // In-memory Caffeine caches for campaign, ad, and form metadata with 2-hour TTL
     private final Cache<String, String> campaignNameCache = Caffeine.newBuilder()
             .expireAfterWrite(2, TimeUnit.HOURS)
             .maximumSize(1000)
             .build();
 
     private final Cache<String, String> adCampaignNameCache = Caffeine.newBuilder()
+            .expireAfterWrite(2, TimeUnit.HOURS)
+            .maximumSize(1000)
+            .build();
+
+    private final Cache<String, MetaAdDTO> adMetadataCache = Caffeine.newBuilder()
+            .expireAfterWrite(2, TimeUnit.HOURS)
+            .maximumSize(1000)
+            .build();
+
+    private final Cache<String, String> formNameCache = Caffeine.newBuilder()
             .expireAfterWrite(2, TimeUnit.HOURS)
             .maximumSize(1000)
             .build();
@@ -83,17 +93,43 @@ public class MetaGraphApiServiceImpl implements IMetaGraphApiService {
         // 1. Try requesting enriched fields first
         try {
             MetaLeadResponseDTO dto = executeLeadQuery(leadgenId, pageAccessToken, ENRICHED_LEAD_FIELDS);
-            if (dto != null && dto.getCampaignId() != null && dto.getCampaignName() != null && !dto.getCampaignName().isBlank()) {
-                campaignNameCache.put(dto.getCampaignId(), dto.getCampaignName().trim());
-            }
+            cacheLeadMetadata(dto);
             return dto;
         } catch (MetaGraphApiException e) {
             // If code 100 (unsupported field on this leadgen endpoint), fallback to baseline fields
             if (Integer.valueOf(100).equals(e.getErrorCode())) {
                 log.warn("Enriched fields rejected with code 100 for leadgen_id: {}. Falling back to baseline fields.", leadgenId);
-                return executeLeadQuery(leadgenId, pageAccessToken, BASELINE_LEAD_FIELDS);
+                MetaLeadResponseDTO dto = executeLeadQuery(leadgenId, pageAccessToken, BASELINE_LEAD_FIELDS);
+                cacheLeadMetadata(dto);
+                return dto;
             }
             throw e;
+        }
+    }
+
+    private void cacheLeadMetadata(MetaLeadResponseDTO dto) {
+        if (dto == null) return;
+        if (dto.getCampaignId() != null && dto.getCampaignName() != null && !dto.getCampaignName().isBlank()) {
+            campaignNameCache.put(dto.getCampaignId().trim(), dto.getCampaignName().trim());
+        }
+        if (dto.getFormId() != null && dto.getFormName() != null && !dto.getFormName().isBlank()) {
+            formNameCache.put(dto.getFormId().trim(), dto.getFormName().trim());
+        }
+        if (dto.getAdId() != null && dto.getAdName() != null && !dto.getAdName().isBlank()) {
+            MetaAdDTO adDto = MetaAdDTO.builder()
+                    .id(dto.getAdId().trim())
+                    .name(dto.getAdName().trim())
+                    .campaign(dto.getCampaignId() != null || dto.getCampaignName() != null
+                            ? MetaCampaignDTO.builder().id(dto.getCampaignId()).name(dto.getCampaignName()).build()
+                            : null)
+                    .adset(dto.getAdsetId() != null || dto.getAdsetName() != null
+                            ? MetaCampaignDTO.builder().id(dto.getAdsetId()).name(dto.getAdsetName()).build()
+                            : null)
+                    .build();
+            adMetadataCache.put(dto.getAdId().trim(), adDto);
+            if (dto.getCampaignName() != null && !dto.getCampaignName().isBlank()) {
+                adCampaignNameCache.put(dto.getAdId().trim(), dto.getCampaignName().trim());
+            }
         }
     }
 
@@ -279,43 +315,120 @@ public class MetaGraphApiServiceImpl implements IMetaGraphApiService {
         return null;
     }
 
-    private String fetchCampaignNameViaAd(String adId) {
+    @Override
+    public MetaAdDTO retrieveAdMetadata(String adId) {
+        if (adId == null || adId.isBlank()) {
+            return null;
+        }
+        String trimmedAdId = adId.trim();
+        MetaAdDTO cached = adMetadataCache.getIfPresent(trimmedAdId);
+        if (cached != null) {
+            log.debug("Found cached Meta ad metadata for ad_id {}", trimmedAdId);
+            return cached;
+        }
+
         String pageAccessToken = metaProperties.getPageAccessToken();
         if (pageAccessToken == null || pageAccessToken.isBlank()) {
             return null;
         }
 
-        String baseUrl = metaProperties.getGraphApiBaseUrl();
-        String apiVersion = metaProperties.getGraphApiVersion();
+        try {
+            String baseUrl = metaProperties.getGraphApiBaseUrl();
+            String apiVersion = metaProperties.getGraphApiVersion();
 
-        java.net.URI uri = UriComponentsBuilder.fromHttpUrl(baseUrl)
-                .pathSegment(apiVersion, adId)
-                .queryParam("fields", "id,name,campaign{id,name}")
-                .build()
-                .toUri();
+            java.net.URI uri = UriComponentsBuilder.fromHttpUrl(baseUrl)
+                    .pathSegment(apiVersion, trimmedAdId)
+                    .queryParam("fields", "id,name,campaign{id,name},adset{id,name}")
+                    .build()
+                    .toUri();
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(pageAccessToken);
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(pageAccessToken);
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
-        log.info("Requesting ad and campaign metadata from Meta Graph API for ad_id: {}", adId);
-        ResponseEntity<MetaAdDTO> response = restTemplate.exchange(
-                uri,
-                HttpMethod.GET,
-                requestEntity,
-                MetaAdDTO.class
-        );
+            log.info("Requesting ad and campaign metadata from Meta Graph API for ad_id: {}", trimmedAdId);
+            ResponseEntity<MetaAdDTO> response = restTemplate.exchange(
+                    uri,
+                    HttpMethod.GET,
+                    requestEntity,
+                    MetaAdDTO.class
+            );
 
-        if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-            MetaAdDTO body = response.getBody();
-            if (body.getCampaign() != null && body.getCampaign().getName() != null) {
-                String cName = body.getCampaign().getName();
-                if (body.getCampaign().getId() != null) {
-                    campaignNameCache.put(body.getCampaign().getId(), cName);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                MetaAdDTO body = response.getBody();
+                adMetadataCache.put(trimmedAdId, body);
+                if (body.getCampaign() != null && body.getCampaign().getName() != null && !body.getCampaign().getName().isBlank()) {
+                    String cName = body.getCampaign().getName().trim();
+                    adCampaignNameCache.put(trimmedAdId, cName);
+                    if (body.getCampaign().getId() != null) {
+                        campaignNameCache.put(body.getCampaign().getId().trim(), cName);
+                    }
                 }
-                return cName;
+                return body;
             }
+        } catch (Exception e) {
+            log.warn("Failed to fetch ad metadata for ad_id {}: {}", trimmedAdId, sanitize(e.getMessage()));
+        }
+        return null;
+    }
+
+    @Override
+    public String retrieveFormName(String formId) {
+        if (formId == null || formId.isBlank()) {
+            return null;
+        }
+        String trimmedFormId = formId.trim();
+        String cached = formNameCache.getIfPresent(trimmedFormId);
+        if (cached != null) {
+            log.debug("Found cached Meta form name for form_id {}: {}", trimmedFormId, cached);
+            return cached;
+        }
+
+        String pageAccessToken = metaProperties.getPageAccessToken();
+        if (pageAccessToken == null || pageAccessToken.isBlank()) {
+            return null;
+        }
+
+        try {
+            String baseUrl = metaProperties.getGraphApiBaseUrl();
+            String apiVersion = metaProperties.getGraphApiVersion();
+
+            java.net.URI uri = UriComponentsBuilder.fromHttpUrl(baseUrl)
+                    .pathSegment(apiVersion, trimmedFormId)
+                    .queryParam("fields", "id,name")
+                    .build()
+                    .toUri();
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(pageAccessToken);
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
+
+            log.info("Requesting form metadata from Meta Graph API for form_id: {}", trimmedFormId);
+            ResponseEntity<MetaCampaignDTO> response = restTemplate.exchange(
+                    uri,
+                    HttpMethod.GET,
+                    requestEntity,
+                    MetaCampaignDTO.class
+            );
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
+                    && response.getBody().getName() != null && !response.getBody().getName().isBlank()) {
+                String fName = response.getBody().getName().trim();
+                formNameCache.put(trimmedFormId, fName);
+                return fName;
+            }
+        } catch (Exception e) {
+            log.warn("Failed to fetch form name for form_id {}: {}", trimmedFormId, sanitize(e.getMessage()));
+        }
+        return null;
+    }
+
+    private String fetchCampaignNameViaAd(String adId) {
+        MetaAdDTO body = retrieveAdMetadata(adId);
+        if (body != null && body.getCampaign() != null && body.getCampaign().getName() != null) {
+            return body.getCampaign().getName().trim();
         }
         return null;
     }

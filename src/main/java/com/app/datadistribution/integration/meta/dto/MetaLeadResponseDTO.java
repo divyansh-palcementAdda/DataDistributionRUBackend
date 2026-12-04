@@ -27,6 +27,9 @@ public class MetaLeadResponseDTO {
     @JsonProperty("form_id")
     private String formId;
 
+    @JsonProperty("form_name")
+    private String formName;
+
     @JsonProperty("ad_id")
     private String adId;
 

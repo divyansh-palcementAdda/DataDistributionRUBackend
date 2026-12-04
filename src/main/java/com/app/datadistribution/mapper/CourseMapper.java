@@ -25,6 +25,10 @@ public interface CourseMapper {
 
     // --- Course ---
     @Mapping(source = "courseType", target = "courseType")
+    @Mapping(target = "images", ignore = true)
+    @Mapping(target = "usps", ignore = true)
+    @Mapping(target = "aliases", ignore = true)
+    @Mapping(target = "communicationConfig", ignore = true)
     CourseResponseDTO toDto(Course course);
 
     CourseSummaryDTO toSummaryDto(Course course);
