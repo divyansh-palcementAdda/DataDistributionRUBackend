@@ -85,8 +85,11 @@ public class LeadController {
         boolean wasMatched = Boolean.TRUE.equals(response.getIsExistingLeadMatched())
                 || "MATCHED".equalsIgnoreCase(response.getCreationOutcome());
         if (wasMatched) {
+            String message = Boolean.TRUE.equals(response.getAutoAllocatedOnDuplicate())
+                    ? "Existing lead matched (" + response.getLeadCode() + ") and automatically allocated to you."
+                    : "Existing lead matched (" + response.getLeadCode() + "). Information and interests updated.";
             return ResponseEntity.status(HttpStatus.OK)
-                    .body(ApiResponse.success("Existing lead matched (" + response.getLeadCode() + "). Information and interests updated.", response, HttpStatus.OK.value()));
+                    .body(ApiResponse.success(message, response, HttpStatus.OK.value()));
         }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Lead created successfully", response, HttpStatus.CREATED.value()));

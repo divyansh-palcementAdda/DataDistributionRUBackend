@@ -30,4 +30,16 @@ public interface ILeadActionEnforcementService {
     boolean isBadStatus(LeadStatus status);
 
     boolean isNotInterestedStatus(LeadStatus status);
+
+    default boolean isRawStatus(LeadStatus status) {
+        if (status == null) return false;
+        String code = status.getCode() != null ? status.getCode().trim().toUpperCase(java.util.Locale.ROOT) : "";
+        String name = status.getName() != null ? status.getName().trim().toUpperCase(java.util.Locale.ROOT) : "";
+        return "RAW".equals(code) || "RAW".equals(name);
+    }
+
+    default boolean isDuplicateAutoAllocationEligibleStatus(LeadStatus status) {
+        if (status == null) return false;
+        return isRawStatus(status) || isBadStatus(status) || isNotInterestedStatus(status) || isNotConnectedStatus(status);
+    }
 }

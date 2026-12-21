@@ -261,6 +261,35 @@ public class LeadActionEnforcementServiceImpl implements ILeadActionEnforcementS
     }
 
     @Override
+    public boolean isRawStatus(LeadStatus status) {
+        if (status == null) return false;
+        String code = status.getCode() != null ? status.getCode().trim().toUpperCase(Locale.ROOT) : "";
+        String name = status.getName() != null ? status.getName().trim().toUpperCase(Locale.ROOT) : "";
+        return "RAW".equals(code) || "RAW".equals(name);
+    }
+
+    @Override
+    public boolean isDuplicateAutoAllocationEligibleStatus(LeadStatus status) {
+        if (status == null) {
+            return false;
+        }
+        if (isRawStatus(status) || isBadStatus(status) || isNotInterestedStatus(status) || isNotConnectedStatus(status)) {
+            return true;
+        }
+        // Walk parentStatus chain safely for any custom substatus under RAW, BAD, or NOT_INTERESTED
+        Set<LeadStatus> visited = new HashSet<>();
+        LeadStatus current = status.getParentStatus();
+        while (current != null && !visited.contains(current)) {
+            visited.add(current);
+            if (isRawStatus(current) || isBadStatus(current) || isNotInterestedStatus(current)) {
+                return true;
+            }
+            current = current.getParentStatus();
+        }
+        return false;
+    }
+
+    @Override
     public boolean isNotConnectedStatus(LeadStatus status) {
         if (status == null) return false;
 

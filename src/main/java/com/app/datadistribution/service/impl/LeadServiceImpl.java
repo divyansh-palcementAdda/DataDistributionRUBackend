@@ -119,6 +119,8 @@ public class LeadServiceImpl implements ILeadService {
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.app.datadistribution.service.interfaces.ILeadDeduplicationService deduplicationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.app.datadistribution.service.interfaces.ILeadAssignmentService leadAssignmentService;
 
     public void setLeadFieldSecurityService(
             com.app.datadistribution.service.interfaces.ILeadFieldSecurityService leadFieldSecurityService) {
@@ -128,6 +130,11 @@ public class LeadServiceImpl implements ILeadService {
     public void setLeadDeduplicationService(
             com.app.datadistribution.service.interfaces.ILeadDeduplicationService deduplicationService) {
         this.deduplicationService = deduplicationService;
+    }
+
+    public void setLeadAssignmentService(
+            com.app.datadistribution.service.interfaces.ILeadAssignmentService leadAssignmentService) {
+        this.leadAssignmentService = leadAssignmentService;
     }
 
     private static final Set<String> ALLOWED_LEAD_SORT_FIELDS = Set.of(
@@ -207,43 +214,98 @@ public class LeadServiceImpl implements ILeadService {
             finalInterestedCourses.addAll(interestedCourses);
         }
 
-        // Canonical Lead Deduplication Check (Rules A through F)
+        // Canonical Lead Deduplication Check (Rules A through F) & Unallocated Duplicate Auto-Allocation
         if (deduplicationService != null) {
             LeadSource primarySource = sources.isEmpty() ? null : sources.iterator().next();
             String normPhone = deduplicationService.normalizePhone(request.getPhoneNumber());
 
-            com.app.datadistribution.dto.lead.LeadMatchResult matchResult = deduplicationService
-                    .executeWithPhoneLock(normPhone, () -> deduplicationService.matchLead(
-                            request.getFullName(),
-                            request.getPhoneNumber(),
-                            request.getEmail(),
-                            primarySource,
-                            finalInterestedCourses,
-                            programs));
+            LeadResponse matchedResponse;
+            try {
+                matchedResponse = deduplicationService.executeWithPhoneLock(normPhone, () -> {
+                    try {
+                        com.app.datadistribution.dto.lead.LeadMatchResult matchResult = deduplicationService.matchLead(
+                                request.getFullName(),
+                                request.getPhoneNumber(),
+                                request.getEmail(),
+                                primarySource,
+                                finalInterestedCourses,
+                                programs);
 
-            if (matchResult != null && matchResult.isMatched()) {
-                Lead matchedLead = matchResult.getMatchedLead();
-                log.info("Manual lead creation matched existing lead {}: {} (status: {})",
-                        matchedLead.getLeadCode(), matchedLead.getFullName(), matchResult.getStatus());
+                        if (matchResult == null || !matchResult.isMatched()) {
+                            return null;
+                        }
 
-                leadDataScopeService.validateLeadWriteAccess(matchedLead, dataScope);
+                        Lead matchedLead = matchResult.getMatchedLead();
+                        log.info("Manual lead creation matched existing lead {}: {} (status: {}, currentAssignee: {})",
+                                matchedLead.getLeadCode(), matchedLead.getFullName(), matchResult.getStatus(),
+                                matchedLead.getAssignedTo() != null ? matchedLead.getAssignedTo().getUsername() : "UNALLOCATED");
 
-                Lead enrichedLead = deduplicationService.enrichAndSaveMatchedLead(
-                        matchedLead,
-                        request,
-                        matchResult,
-                        currentUser,
-                        "Manual lead entry enquiry");
+                        boolean autoAllocated = false;
+                        String duplicateAllocationReason = null;
+                        Lead effectiveLead = matchedLead;
 
-                LeadResponse responseDto = leadMapper.toDto(enrichedLead);
-                responseDto.setMultiSource(enrichedLead.isMultiSource());
-                responseDto.setIsExistingLeadMatched(true);
-                responseDto.setCreationOutcome("MATCHED");
+                        if (matchResult.isAmbiguous()) {
+                            duplicateAllocationReason = "Multiple ambiguous duplicate candidates detected; existing resolution preserved";
+                            log.info("Skipping duplicate auto-allocation for {}: {}", matchedLead.getLeadCode(), duplicateAllocationReason);
+                        } else if (matchedLead.getAssignedTo() != null) {
+                            duplicateAllocationReason = "Existing lead is already allocated";
+                        } else if (currentUser == null || currentUser.isDeleted() || !currentUser.isActive()) {
+                            duplicateAllocationReason = "No active authenticated user available for auto-allocation";
+                        } else if (!isEligibleStatusForDuplicateAutoAllocation(matchedLead.getCurrentStatus())) {
+                            String statusCode = matchedLead.getCurrentStatus() != null
+                                    ? matchedLead.getCurrentStatus().getCode() : "NONE";
+                            duplicateAllocationReason = "Existing lead status '" + statusCode + "' is not eligible for duplicate auto-allocation";
+                        } else if (leadAssignmentService != null) {
+                            com.app.datadistribution.dto.lead.DuplicateAllocationResult allocResult =
+                                    leadAssignmentService.allocateDuplicateLeadToCreator(
+                                            matchedLead.getId(),
+                                            currentUser,
+                                            LeadAssignmentServiceImpl.DUPLICATE_AUTO_ALLOCATION_REASON);
+                            if (allocResult != null) {
+                                autoAllocated = allocResult.isAllocated();
+                                duplicateAllocationReason = allocResult.getReason();
+                                if (allocResult.getLead() != null) {
+                                    effectiveLead = allocResult.getLead();
+                                }
+                            }
+                        }
 
-                if (leadFieldSecurityService != null) {
-                    return leadFieldSecurityService.sanitizeResponse(responseDto);
+                        leadDataScopeService.validateLeadWriteAccess(effectiveLead, dataScope);
+
+                        Lead enrichedLead = deduplicationService.enrichAndSaveMatchedLead(
+                                effectiveLead,
+                                request,
+                                matchResult,
+                                currentUser,
+                                "Manual lead entry enquiry");
+
+                        LeadResponse responseDto = leadMapper.toDto(enrichedLead);
+                        responseDto.setMultiSource(enrichedLead.isMultiSource());
+                        responseDto.setIsExistingLeadMatched(true);
+                        responseDto.setCreationOutcome("MATCHED");
+                        responseDto.setAutoAllocatedOnDuplicate(autoAllocated);
+                        responseDto.setDuplicateAllocationReason(duplicateAllocationReason);
+
+                        if (leadFieldSecurityService != null) {
+                            return leadFieldSecurityService.sanitizeResponse(responseDto);
+                        }
+                        return responseDto;
+                    } catch (BadRequestException | UnauthorizedException ex) {
+                        throw new DuplicateCheckedExceptionWrapper(ex);
+                    }
+                });
+            } catch (DuplicateCheckedExceptionWrapper wrapper) {
+                if (wrapper.checked instanceof BadRequestException) {
+                    throw (BadRequestException) wrapper.checked;
                 }
-                return responseDto;
+                if (wrapper.checked instanceof UnauthorizedException) {
+                    throw (UnauthorizedException) wrapper.checked;
+                }
+                throw wrapper;
+            }
+
+            if (matchedResponse != null) {
+                return matchedResponse;
             }
         }
 
@@ -2023,5 +2085,45 @@ public class LeadServiceImpl implements ILeadService {
         }
 
         return null;
+    }
+
+    private boolean isEligibleStatusForDuplicateAutoAllocation(LeadStatus status) {
+        if (status == null) {
+            return false;
+        }
+        if (leadActionEnforcementService != null) {
+            return leadActionEnforcementService.isDuplicateAutoAllocationEligibleStatus(status);
+        }
+        Set<LeadStatus> visited = new HashSet<>();
+        LeadStatus current = status;
+        while (current != null && !visited.contains(current)) {
+            visited.add(current);
+            String code = current.getCode() != null ? current.getCode().trim().toUpperCase(java.util.Locale.ROOT) : "";
+            String name = current.getName() != null ? current.getName().trim().toUpperCase(java.util.Locale.ROOT) : "";
+            if ("RAW".equals(code) || "RAW".equals(name)
+                    || "BAD".equals(code) || "BAD".equals(name)
+                    || "NOT_INTERESTED".equals(code) || "NOT INTERESTED".equals(name)
+                    || code.contains("NOT_INTERESTED") || name.contains("NOT INTERESTED")
+                    || code.equals("NOT_CONNECTED") || name.equals("NOT CONNECTED")
+                    || code.startsWith("NOT_CONNECTED") || name.startsWith("NOT CONNECTED")
+                    || code.contains("FINALLY_NOT_CONNECTED") || name.contains("FINALLY NOT CONNECTED")
+                    || code.contains("CALL_NOT_CONNECTED") || name.contains("CALL NOT CONNECTED")
+                    || code.contains("NOT_REACHABLE") || name.contains("NOT REACHABLE")
+                    || code.contains("SWITCHED_OFF") || name.contains("SWITCHED OFF")
+                    || code.contains("BUSY") || name.contains("BUSY")) {
+                return true;
+            }
+            current = current.getParentStatus();
+        }
+        return false;
+    }
+
+    private static final class DuplicateCheckedExceptionWrapper extends RuntimeException {
+        final Exception checked;
+
+        DuplicateCheckedExceptionWrapper(Exception checked) {
+            super(checked);
+            this.checked = checked;
+        }
     }
 }

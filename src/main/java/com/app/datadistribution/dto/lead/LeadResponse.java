@@ -101,6 +101,11 @@ public class LeadResponse {
 
     private String creationOutcome;
 
+    @JsonProperty("autoAllocatedOnDuplicate")
+    private Boolean autoAllocatedOnDuplicate;
+
+    private String duplicateAllocationReason;
+
     public Boolean isExistingLeadMatched() {
         return Boolean.TRUE.equals(isExistingLeadMatched);
     }
