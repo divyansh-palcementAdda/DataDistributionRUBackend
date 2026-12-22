@@ -93,6 +93,14 @@ public class LeadBulkUploadServiceImpl implements ILeadBulkUploadService {
     private final LeadStatusRepository leadStatusRepository;
     private final BoardRepository boardRepository;
     private final StreamRepository streamRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.app.datadistribution.service.interfaces.ILeadAllocationRuleEngineService leadAllocationRuleEngineService;
+
+    public void setLeadAllocationRuleEngineService(
+            com.app.datadistribution.service.interfaces.ILeadAllocationRuleEngineService leadAllocationRuleEngineService) {
+        this.leadAllocationRuleEngineService = leadAllocationRuleEngineService;
+    }
     private final GradeRepository gradeRepository;
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
@@ -795,6 +803,10 @@ public class LeadBulkUploadServiceImpl implements ILeadBulkUploadService {
                         .feedback("Lead registered via Bulk Upload (" + importId + ").")
                         .build();
                 leadStatusHistoryRepository.save(history);
+
+                if (reloaded.getAssignedTo() == null && leadAllocationRuleEngineService != null) {
+                    leadAllocationRuleEngineService.evaluateAndAllocate(reloaded, currentUser, "BULK_IMPORT");
+                }
             }
 
         } catch (Exception e) {

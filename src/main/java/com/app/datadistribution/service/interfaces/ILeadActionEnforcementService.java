@@ -8,6 +8,7 @@ import com.app.datadistribution.entity.LeadStatus;
 import com.app.datadistribution.entity.User;
 import com.app.datadistribution.exception.BadRequestException;
 import com.app.datadistribution.exception.UnauthorizedException;
+import com.app.datadistribution.service.dto.UserDataScope;
 
 public interface ILeadActionEnforcementService {
 
@@ -41,5 +42,30 @@ public interface ILeadActionEnforcementService {
     default boolean isDuplicateAutoAllocationEligibleStatus(LeadStatus status) {
         if (status == null) return false;
         return isRawStatus(status) || isBadStatus(status) || isNotInterestedStatus(status) || isNotConnectedStatus(status);
+    }
+
+    default boolean isFollowUpLeadStatus(LeadStatus status) {
+        if (status == null) return false;
+        if (status.isFollowUpStatus()) return true;
+        String code = status.getCode() != null ? status.getCode().trim().toUpperCase(java.util.Locale.ROOT) : "";
+        String name = status.getName() != null ? status.getName().trim().toUpperCase(java.util.Locale.ROOT) : "";
+        return code.contains("FOLLOW_UP") || code.contains("FOLLOWUP")
+                || name.contains("FOLLOW_UP") || name.contains("FOLLOW-UP") || name.contains("FOLLOW UP") || name.contains("FOLLOWUP");
+    }
+
+    default boolean isAdminOrSuperAdmin(User user, UserDataScope dataScope) {
+        if (dataScope != null && dataScope.isAdmin()) {
+            return true;
+        }
+        if (user != null && user.getRoles() != null) {
+            for (com.app.datadistribution.entity.Role r : user.getRoles()) {
+                if (r == null || r.getName() == null) continue;
+                String roleName = r.getName().trim().toUpperCase(java.util.Locale.ROOT);
+                if (roleName.equals("ADMIN") || roleName.equals("SUPER_ADMIN") || roleName.contains("ADMIN")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

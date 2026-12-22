@@ -121,6 +121,8 @@ public class LeadServiceImpl implements ILeadService {
     private com.app.datadistribution.service.interfaces.ILeadDeduplicationService deduplicationService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.app.datadistribution.service.interfaces.ILeadAssignmentService leadAssignmentService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.app.datadistribution.service.interfaces.ILeadAllocationRuleEngineService leadAllocationRuleEngineService;
 
     public void setLeadFieldSecurityService(
             com.app.datadistribution.service.interfaces.ILeadFieldSecurityService leadFieldSecurityService) {
@@ -135,6 +137,11 @@ public class LeadServiceImpl implements ILeadService {
     public void setLeadAssignmentService(
             com.app.datadistribution.service.interfaces.ILeadAssignmentService leadAssignmentService) {
         this.leadAssignmentService = leadAssignmentService;
+    }
+
+    public void setLeadAllocationRuleEngineService(
+            com.app.datadistribution.service.interfaces.ILeadAllocationRuleEngineService leadAllocationRuleEngineService) {
+        this.leadAllocationRuleEngineService = leadAllocationRuleEngineService;
     }
 
     private static final Set<String> ALLOWED_LEAD_SORT_FIELDS = Set.of(
@@ -244,23 +251,36 @@ public class LeadServiceImpl implements ILeadService {
                         String duplicateAllocationReason = null;
                         Lead effectiveLead = matchedLead;
 
+                        boolean isAdminCreator = isAdminOrSuperAdminCreator(currentUser, dataScope);
+                        LeadStatus matchedStatus = matchedLead.getCurrentStatus();
+                        boolean followUpStatus = isFollowUpLeadStatus(matchedStatus);
+                        boolean standardEligibleStatus = isEligibleStatusForDuplicateAutoAllocation(matchedStatus);
+
                         if (matchResult.isAmbiguous()) {
                             duplicateAllocationReason = "Multiple ambiguous duplicate candidates detected; existing resolution preserved";
                             log.info("Skipping duplicate auto-allocation for {}: {}", matchedLead.getLeadCode(), duplicateAllocationReason);
-                        } else if (matchedLead.getAssignedTo() != null) {
-                            duplicateAllocationReason = "Existing lead is already allocated";
+                        } else if (isAdminCreator) {
+                            duplicateAllocationReason = "Duplicate auto-allocation and auto-switching are disabled for Admin and Super Admin users";
+                            log.info("Skipping duplicate auto-allocation/switching for {}: creator {} is Admin/Super Admin",
+                                    matchedLead.getLeadCode(), currentUser != null ? currentUser.getUsername() : "UNKNOWN");
                         } else if (currentUser == null || currentUser.isDeleted() || !currentUser.isActive()) {
                             duplicateAllocationReason = "No active authenticated user available for auto-allocation";
-                        } else if (!isEligibleStatusForDuplicateAutoAllocation(matchedLead.getCurrentStatus())) {
-                            String statusCode = matchedLead.getCurrentStatus() != null
-                                    ? matchedLead.getCurrentStatus().getCode() : "NONE";
+                        } else if (!followUpStatus && matchedLead.getAssignedTo() != null) {
+                            duplicateAllocationReason = "Existing lead is already allocated";
+                        } else if (!followUpStatus && !standardEligibleStatus) {
+                            String statusCode = matchedStatus != null ? matchedStatus.getCode() : "NONE";
                             duplicateAllocationReason = "Existing lead status '" + statusCode + "' is not eligible for duplicate auto-allocation";
+                        } else if (matchedLead.getAssignedTo() != null
+                                && matchedLead.getAssignedTo().getId().equals(currentUser.getId())) {
+                            duplicateAllocationReason = "Existing lead is already assigned to you";
                         } else if (leadAssignmentService != null) {
                             com.app.datadistribution.dto.lead.DuplicateAllocationResult allocResult =
                                     leadAssignmentService.allocateDuplicateLeadToCreator(
                                             matchedLead.getId(),
                                             currentUser,
-                                            LeadAssignmentServiceImpl.DUPLICATE_AUTO_ALLOCATION_REASON);
+                                            followUpStatus
+                                                    ? LeadAssignmentServiceImpl.DUPLICATE_FOLLOWUP_AUTO_SWITCH_REASON
+                                                    : LeadAssignmentServiceImpl.DUPLICATE_AUTO_ALLOCATION_REASON);
                             if (allocResult != null) {
                                 autoAllocated = allocResult.isAllocated();
                                 duplicateAllocationReason = allocResult.getReason();
@@ -378,7 +398,8 @@ public class LeadServiceImpl implements ILeadService {
             saved.getStatusHistories().add(savedHistory);
         }
 
-        // Publish allocation event for notification if assigned upon creation
+        // Publish allocation event for notification if pre-assigned upon creation,
+        // otherwise evaluate dynamic lead auto-allocation rules engine.
         if (saved.getAssignedTo() != null && eventPublisher != null) {
             String deptName = saved.getDepartment() != null ? saved.getDepartment().getName() : "General Department";
             eventPublisher.publishEvent(com.app.datadistribution.event.LeadAllocatedEvent.builder()
@@ -389,6 +410,8 @@ public class LeadServiceImpl implements ILeadService {
                     .allocationTime(LocalDateTime.now())
                     .batchId(UUID.randomUUID().toString())
                     .build());
+        } else if (saved.getAssignedTo() == null && leadAllocationRuleEngineService != null) {
+            leadAllocationRuleEngineService.evaluateAndAllocate(saved, currentUser, "MANUAL");
         }
 
         LeadResponse responseDto = leadMapper.toDto(saved);
@@ -511,7 +534,31 @@ public class LeadServiceImpl implements ILeadService {
             saved.getStatusHistories().add(savedHistory);
         }
 
+        if (saved.getAssignedTo() == null && leadAllocationRuleEngineService != null) {
+            leadAllocationRuleEngineService.evaluateAndAllocate(
+                    saved,
+                    systemUser,
+                    resolveExternalInitiatingSource(sources, importSourceDescription));
+        }
+
         return leadMapper.toDto(saved);
+    }
+
+    private String resolveExternalInitiatingSource(Set<LeadSource> sources, String importSourceDescription) {
+        if (sources != null) {
+            for (LeadSource s : sources) {
+                if (s != null && s.getCode() != null && !s.getCode().isBlank()) {
+                    return s.getCode().trim().toUpperCase(java.util.Locale.ROOT);
+                }
+            }
+        }
+        if (importSourceDescription != null) {
+            String upper = importSourceDescription.toUpperCase(java.util.Locale.ROOT);
+            if (upper.contains("META")) return "META_ADS";
+            if (upper.contains("GOOGLE")) return "GOOGLE_ADS";
+            if (upper.contains("WEBSITE")) return "WEBSITE";
+        }
+        return "EXTERNAL";
     }
 
     @Override
@@ -2114,6 +2161,50 @@ public class LeadServiceImpl implements ILeadService {
                 return true;
             }
             current = current.getParentStatus();
+        }
+        return false;
+    }
+
+    private boolean isFollowUpLeadStatus(LeadStatus status) {
+        if (status == null) {
+            return false;
+        }
+        if (leadActionEnforcementService != null) {
+            return leadActionEnforcementService.isFollowUpLeadStatus(status);
+        }
+        Set<LeadStatus> visited = new HashSet<>();
+        LeadStatus current = status;
+        while (current != null && !visited.contains(current)) {
+            visited.add(current);
+            if (current.isFollowUpStatus()) {
+                return true;
+            }
+            String code = current.getCode() != null ? current.getCode().trim().toUpperCase(java.util.Locale.ROOT) : "";
+            String name = current.getName() != null ? current.getName().trim().toUpperCase(java.util.Locale.ROOT) : "";
+            if (code.contains("FOLLOW_UP") || code.contains("FOLLOWUP")
+                    || name.contains("FOLLOW_UP") || name.contains("FOLLOW-UP") || name.contains("FOLLOW UP") || name.contains("FOLLOWUP")) {
+                return true;
+            }
+            current = current.getParentStatus();
+        }
+        return false;
+    }
+
+    private boolean isAdminOrSuperAdminCreator(User user, UserDataScope dataScope) {
+        if (leadActionEnforcementService != null) {
+            return leadActionEnforcementService.isAdminOrSuperAdmin(user, dataScope);
+        }
+        if (dataScope != null && dataScope.isAdmin()) {
+            return true;
+        }
+        if (user != null && user.getRoles() != null) {
+            for (com.app.datadistribution.entity.Role role : user.getRoles()) {
+                if (role == null || role.getName() == null) continue;
+                String name = role.getName().trim().toUpperCase(java.util.Locale.ROOT);
+                if ("ADMIN".equals(name) || "SUPER_ADMIN".equals(name) || name.contains("ADMIN")) {
+                    return true;
+                }
+            }
         }
         return false;
     }

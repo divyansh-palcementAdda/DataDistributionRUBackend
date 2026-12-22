@@ -1,5 +1,6 @@
 package com.app.datadistribution.dto.dropdown;
 
+import java.util.List;
 import java.util.UUID;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,4 +21,6 @@ public class UserDropdownResponse {
     private String name;
     private String username;
     private String email;
+    private List<DropdownOptionResponse> departments;
+    private String departmentNames;
 }

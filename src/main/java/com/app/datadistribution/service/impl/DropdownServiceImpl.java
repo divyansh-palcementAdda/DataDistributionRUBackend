@@ -174,12 +174,30 @@ public class DropdownServiceImpl implements IDropdownService {
         List<User> users = userRepository.findAll(spec, Sort.by(Sort.Direction.ASC, "firstName", "lastName"));
 
         return users.stream()
-                .map(u -> UserDropdownResponse.builder()
-                        .id(u.getId())
-                        .name(buildUserDisplayName(u))
-                        .username(u.getUsername())
-                        .email(u.getEmail())
-                        .build())
+                .map(u -> {
+                    List<DropdownOptionResponse> userDepts = u.getDepartments() == null
+                            ? Collections.emptyList()
+                            : u.getDepartments().stream()
+                                    .filter(d -> d != null && !d.isDeleted() && d.isActive())
+                                    .sorted(Comparator.comparing(Department::getName, String.CASE_INSENSITIVE_ORDER))
+                                    .map(d -> DropdownOptionResponse.builder()
+                                            .id(d.getId())
+                                            .name(d.getName())
+                                            .code(d.getCode())
+                                            .build())
+                                    .collect(Collectors.toList());
+                    String deptNames = userDepts.stream()
+                            .map(DropdownOptionResponse::getName)
+                            .collect(Collectors.joining(", "));
+                    return UserDropdownResponse.builder()
+                            .id(u.getId())
+                            .name(buildUserDisplayName(u))
+                            .username(u.getUsername())
+                            .email(u.getEmail())
+                            .departments(userDepts)
+                            .departmentNames(deptNames)
+                            .build();
+                })
                 .collect(Collectors.toList());
     }
 

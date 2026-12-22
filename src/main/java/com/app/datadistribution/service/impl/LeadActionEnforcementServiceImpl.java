@@ -329,6 +329,58 @@ public class LeadActionEnforcementServiceImpl implements ILeadActionEnforcementS
                 || text.contains("FINALLY NOT CONNECTED");
     }
 
+    @Override
+    public boolean isFollowUpLeadStatus(LeadStatus status) {
+        if (status == null) {
+            return false;
+        }
+        Set<LeadStatus> visited = new HashSet<>();
+        LeadStatus current = status;
+        while (current != null && !visited.contains(current)) {
+            visited.add(current);
+            if (current.isFollowUpStatus()) {
+                return true;
+            }
+            String code = current.getCode() != null ? current.getCode().trim().toUpperCase(Locale.ROOT) : "";
+            String name = current.getName() != null ? current.getName().trim().toUpperCase(Locale.ROOT) : "";
+            if (matchesFollowUpPattern(code) || matchesFollowUpPattern(name)) {
+                return true;
+            }
+            current = current.getParentStatus();
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isAdminOrSuperAdmin(User user, UserDataScope dataScope) {
+        if (dataScope != null && dataScope.isAdmin()) {
+            return true;
+        }
+        if (isAdminUser(user)) {
+            return true;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && auth.getAuthorities() != null) {
+            for (org.springframework.security.core.GrantedAuthority ga : auth.getAuthorities()) {
+                if (ga == null || ga.getAuthority() == null) continue;
+                String authority = ga.getAuthority().trim().toUpperCase(Locale.ROOT);
+                if ("ROLE_ADMIN".equals(authority) || "ROLE_SUPER_ADMIN".equals(authority)
+                        || "ADMIN".equals(authority) || "SUPER_ADMIN".equals(authority)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesFollowUpPattern(String text) {
+        if (text == null || text.isBlank()) return false;
+        return text.contains("FOLLOW_UP")
+                || text.contains("FOLLOW-UP")
+                || text.contains("FOLLOW UP")
+                || text.contains("FOLLOWUP");
+    }
+
     private boolean isAdminUser(User user) {
         if (user == null || user.getRoles() == null) return false;
         for (Role r : user.getRoles()) {

@@ -6,7 +6,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -90,6 +93,7 @@ class DuplicateLeadAutoAllocationTest {
     @Mock private com.app.datadistribution.integration.cms.service.IStudentVerificationService studentVerificationService;
     @Mock private ILocationService locationService;
     @Mock private LeadFollowUpRepository leadFollowUpRepository;
+    @Mock private CrmSettingRepository crmSettingRepository;
     @Mock private LeadMapper leadMapper;
     @Mock private EntityManager entityManager;
     @Mock private ApplicationEventPublisher eventPublisher;
@@ -107,11 +111,16 @@ class DuplicateLeadAutoAllocationTest {
     private LeadDataScopeServiceImpl leadDataScopeService;
     private LeadActionEnforcementServiceImpl actionEnforcementService;
     private LeadDeduplicationServiceImpl deduplicationService;
+    private CrmConfigServiceImpl crmConfigService;
     private LeadAssignmentServiceImpl assignmentService;
     private LeadServiceImpl leadService;
+    private AtomicReference<CrmSetting> storedSwitchingSetting;
+    private Clock fixedClock;
+    private LocalDateTime fixedNow;
 
     private User counselor1;
     private User counselor2;
+    private User hodUser;
     private User adminUser;
     private User systemUser;
     private Department salesDept;
@@ -152,6 +161,13 @@ class DuplicateLeadAutoAllocationTest {
                 .roles(Set.of(Role.builder().name(RoleType.COUNSELOR.name()).build()))
                 .build();
         counselor2.setId(UUID.randomUUID());
+
+        hodUser = User.builder()
+                .username("hod1").firstName("Meera").lastName("Nair").email("hod@ru.ac.in")
+                .departments(Set.of(salesDept)).active(true)
+                .roles(Set.of(Role.builder().name(RoleType.HOD.name()).build()))
+                .build();
+        hodUser.setId(UUID.randomUUID());
 
         adminUser = User.builder()
                 .username("admin1").firstName("Admin").lastName("One").email("admin@ru.ac.in")
@@ -206,13 +222,31 @@ class DuplicateLeadAutoAllocationTest {
         registeredStatus = LeadStatus.builder().name("Registered").code("REGISTERED").active(true).sentimentCategory(SentimentCategory.POSITIVE).build();
         registeredStatus.setId(UUID.randomUUID());
 
+        fixedNow = LocalDateTime.of(2026, 11, 20, 12, 0, 0);
+        fixedClock = Clock.fixed(
+                ZonedDateTime.of(fixedNow, ZoneId.of("Asia/Kolkata")).toInstant(),
+                ZoneId.of("Asia/Kolkata"));
+        storedSwitchingSetting = new AtomicReference<>();
+        lenient().when(crmSettingRepository.findBySettingKeyAndIsDeletedFalse(ICrmConfigService.KEY_LEAD_AUTO_SWITCHING_DAYS))
+                .thenAnswer(inv -> Optional.ofNullable(storedSwitchingSetting.get()));
+        lenient().when(crmSettingRepository.saveAndFlush(any(CrmSetting.class)))
+                .thenAnswer(inv -> {
+                    CrmSetting s = inv.getArgument(0);
+                    storedSwitchingSetting.set(s);
+                    return s;
+                });
+
         leadDataScopeService = new LeadDataScopeServiceImpl(userDataScopeService);
         actionEnforcementService = new LeadActionEnforcementServiceImpl(
                 leadRepository, leadFollowUpRepository, userRepository, leadDataScopeService);
         deduplicationService = new LeadDeduplicationServiceImpl(leadRepository, leadStatusHistoryRepository);
+        crmConfigService = new CrmConfigServiceImpl(crmSettingRepository);
         assignmentService = new LeadAssignmentServiceImpl(
                 leadAssignmentHistoryRepository, leadRepository, userRepository, leadMapper, leadDataScopeService, eventPublisher);
         assignmentService.setLeadActionEnforcementService(actionEnforcementService);
+        assignmentService.setLeadFollowUpRepository(leadFollowUpRepository);
+        assignmentService.setCrmConfigService(crmConfigService);
+        assignmentService.setClock(fixedClock);
 
         leadService = new LeadServiceImpl(
                 leadRepository, leadSourceRepository, leadStatusRepository,
@@ -483,20 +517,20 @@ class DuplicateLeadAutoAllocationTest {
     }
 
     @Test
-    @DisplayName("14 & 15: Missing email Rule C allocates safely; frontend assignedToUserId is ignored in favor of authenticated creator")
+    @DisplayName("14 & 15: Missing email Rule C allocates safely; frontend assignedToUserId is ignored in favor of non-admin creator")
     void testMissingEmailAndCreatorSecurityOverride() throws Exception {
-        setAuthenticatedUser(adminUser, UserDataScope.builder()
-                .scopeType(UserDataScope.ScopeType.SYSTEM)
-                .userId(adminUser.getId())
-                .isAdmin(true)
+        setAuthenticatedUser(counselor1, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.SELF)
+                .userId(counselor1.getId())
+                .isCounsellor(true)
                 .build());
 
         Lead existingNoEmail = buildExistingLead(rawStatus, null, webSource);
         existingNoEmail.setEmail(null);
         stubCandidateLookup(existingNoEmail);
-        when(userRepository.findById(counselor2.getId())).thenReturn(Optional.of(counselor2));
+        lenient().when(userRepository.findById(counselor2.getId())).thenReturn(Optional.of(counselor2));
 
-        // Request tries passing counselor2 as assignedToUserId -> must allocate to authenticated creator (adminUser)
+        // Request tries passing counselor2 as assignedToUserId -> must allocate to authenticated creator (counselor1)
         LeadRequest req = LeadRequest.builder()
                 .fullName("Akshat Gupta")
                 .phoneNumber("9876543210")
@@ -507,7 +541,7 @@ class DuplicateLeadAutoAllocationTest {
 
         LeadResponse res = leadService.create(req);
         assertTrue(Boolean.TRUE.equals(res.getAutoAllocatedOnDuplicate()));
-        assertEquals(adminUser.getId(), existingNoEmail.getAssignedTo().getId());
+        assertEquals(counselor1.getId(), existingNoEmail.getAssignedTo().getId());
         assertEquals("akshat@example.com", existingNoEmail.getEmail());
     }
 
@@ -717,5 +751,178 @@ class DuplicateLeadAutoAllocationTest {
         assertEquals(1, rejectedOrSkippedCount.get(), "Second concurrent thread must NOT allocate or hijack");
         assertNotNull(sharedLead.getAssignedTo());
         verify(leadAssignmentHistoryRepository, times(1)).save(any(LeadAssignmentHistory.class));
+    }
+
+    @Test
+    @DisplayName("25: Follow-up lead older than 15 days auto-switches to non-admin creator with Reassigned event and history")
+    void testFollowUpLeadOlderThanConfiguredDays_SwitchesToCreator() throws Exception {
+        LeadStatus continuousFollowUp = LeadStatus.builder()
+                .name("Continuous Follow Up").code("CONTINUOUS_FOLLOW_UP").isFollowUpStatus(true).active(true).build();
+        continuousFollowUp.setId(UUID.randomUUID());
+
+        Lead lead = buildExistingLead(continuousFollowUp, counselor2, webSource);
+        UUID originalId = lead.getId();
+        String originalCode = lead.getLeadCode();
+
+        LeadFollowUp staleFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(fixedNow.minusDays(15).minusMinutes(1))
+                .status(com.app.datadistribution.enums.FollowUpStatus.PENDING)
+                .completed(false)
+                .assignedTo(counselor2)
+                .build();
+        staleFollowUp.setId(UUID.randomUUID());
+        staleFollowUp.setCreatedAt(fixedNow.minusDays(16));
+
+        stubCandidateLookup(lead);
+        when(leadFollowUpRepository.findActiveFollowUpsByLeadId(lead.getId())).thenReturn(List.of(staleFollowUp));
+
+        LeadResponse res = leadService.create(manualDuplicateRequest("9876543210", "akshat@example.com", List.of(metaSource.getId())));
+
+        assertTrue(Boolean.TRUE.equals(res.getAutoAllocatedOnDuplicate()));
+        assertEquals(originalId, lead.getId());
+        assertEquals(originalCode, lead.getLeadCode());
+        assertEquals(counselor1.getId(), lead.getAssignedTo().getId());
+
+        ArgumentCaptor<LeadAssignmentHistory> histCaptor = ArgumentCaptor.forClass(LeadAssignmentHistory.class);
+        verify(leadAssignmentHistoryRepository, times(1)).save(histCaptor.capture());
+        assertEquals(counselor2.getId(), histCaptor.getValue().getOldAssignedUser().getId());
+        assertEquals(counselor1.getId(), histCaptor.getValue().getNewAssignedUser().getId());
+        assertEquals(LeadAssignmentServiceImpl.DUPLICATE_FOLLOWUP_AUTO_SWITCH_REASON, histCaptor.getValue().getRemarks());
+        verify(eventPublisher, times(1)).publishEvent(any(com.app.datadistribution.event.LeadReassignedEvent.class));
+    }
+
+    @Test
+    @DisplayName("26 & 27: Follow-up exactly 15 days old or newer does NOT switch; dynamic config change applies immediately")
+    void testFollowUpBoundaryAndDynamicConfigUpdate() throws Exception {
+        LeadStatus counselingFollowUp = LeadStatus.builder()
+                .name("Counseling Follow Up").code("COUNSELING_FOLLOW_UP").isFollowUpStatus(true).active(true).build();
+        counselingFollowUp.setId(UUID.randomUUID());
+
+        Lead exactBoundaryLead = buildExistingLead(counselingFollowUp, counselor2, webSource);
+        LeadFollowUp exact15Days = LeadFollowUp.builder()
+                .lead(exactBoundaryLead)
+                .followUpDate(fixedNow.minusDays(15))
+                .status(com.app.datadistribution.enums.FollowUpStatus.PENDING)
+                .completed(false)
+                .build();
+        exact15Days.setId(UUID.randomUUID());
+        exact15Days.setCreatedAt(fixedNow.minusDays(15));
+
+        stubCandidateLookup(exactBoundaryLead);
+        when(leadFollowUpRepository.findActiveFollowUpsByLeadId(exactBoundaryLead.getId())).thenReturn(List.of(exact15Days));
+
+        // Exact 15-day boundary must NOT switch under 15-day default -> counselor1 rejected by SELF RBAC
+        assertThrows(UnauthorizedException.class, () ->
+                leadService.create(manualDuplicateRequest("9876543210", "akshat@example.com", List.of(webSource.getId()))));
+        assertEquals(counselor2.getId(), exactBoundaryLead.getAssignedTo().getId());
+
+        // Dynamic Admin update to 10 days -> immediately switches same 15-day-old follow-up without restart!
+        crmConfigService.updateConfig(com.app.datadistribution.dto.settings.UpdateCrmConfigRequest.builder()
+                .leadAutoSwitchingDays(10)
+                .build());
+        LeadResponse switchedRes = leadService.create(
+                manualDuplicateRequest("9876543210", "akshat@example.com", List.of(webSource.getId())));
+        assertTrue(Boolean.TRUE.equals(switchedRes.getAutoAllocatedOnDuplicate()));
+        assertEquals(counselor1.getId(), exactBoundaryLead.getAssignedTo().getId());
+
+        // Dynamic Admin update to 30 days -> 20-day-old lead no longer switches (even when checked by HOD!)
+        crmConfigService.updateConfig(com.app.datadistribution.dto.settings.UpdateCrmConfigRequest.builder()
+                .leadAutoSwitchingDays(30)
+                .build());
+        setAuthenticatedUser(hodUser, UserDataScope.builder()
+                .scopeType(UserDataScope.ScopeType.DEPARTMENT)
+                .userId(hodUser.getId())
+                .departmentUserIds(Set.of(counselor1.getId(), counselor2.getId(), hodUser.getId()))
+                .isHod(true)
+                .build());
+        Lead twentyDaysOldLead = buildExistingLead(counselingFollowUp, counselor2, webSource);
+        LeadFollowUp followUp20d = LeadFollowUp.builder()
+                .lead(twentyDaysOldLead)
+                .followUpDate(fixedNow.minusDays(20))
+                .status(com.app.datadistribution.enums.FollowUpStatus.MISSED)
+                .completed(false)
+                .build();
+        followUp20d.setId(UUID.randomUUID());
+        followUp20d.setCreatedAt(fixedNow.minusDays(21));
+        stubCandidateLookup(twentyDaysOldLead);
+        when(leadFollowUpRepository.findActiveFollowUpsByLeadId(twentyDaysOldLead.getId())).thenReturn(List.of());
+        when(leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(twentyDaysOldLead.getId())).thenReturn(List.of(followUp20d));
+
+        LeadResponse hodRes = leadService.create(
+                manualDuplicateRequest("9876543210", "akshat@example.com", List.of(webSource.getId())));
+        assertFalse(Boolean.TRUE.equals(hodRes.getAutoAllocatedOnDuplicate()));
+        assertEquals(counselor2.getId(), twentyDaysOldLead.getAssignedTo().getId());
+    }
+
+    @Test
+    @DisplayName("28 & 29: Last Connected Time older than 15 days triggers switch; recent or missing timestamps never fabricate age")
+    void testLastConnectedTimeSwitchingAndNullSafety() throws Exception {
+        LeadFollowUp recentFollowUp = LeadFollowUp.builder()
+                .followUpDate(fixedNow.minusDays(2))
+                .status(com.app.datadistribution.enums.FollowUpStatus.PENDING)
+                .completed(false)
+                .build();
+        recentFollowUp.setId(UUID.randomUUID());
+        recentFollowUp.setCreatedAt(fixedNow.minusDays(2));
+
+        // 28. Recent follow-up, but lastContactedAt is 20 days ago -> switches!
+        Lead staleLastContactLead = buildExistingLead(formFollowUpStatus, counselor2, webSource);
+        staleLastContactLead.setLastContactedAt(fixedNow.minusDays(20));
+        recentFollowUp.setLead(staleLastContactLead);
+        stubCandidateLookup(staleLastContactLead);
+        when(leadFollowUpRepository.findActiveFollowUpsByLeadId(staleLastContactLead.getId())).thenReturn(List.of(recentFollowUp));
+
+        LeadResponse res = leadService.create(
+                manualDuplicateRequest("9876543210", "akshat@example.com", List.of(webSource.getId())));
+        assertTrue(Boolean.TRUE.equals(res.getAutoAllocatedOnDuplicate()));
+        assertEquals(counselor1.getId(), staleLastContactLead.getAssignedTo().getId());
+
+        // 29. Missing follow-ups & null lastContactedAt, even with old lead.createdAt/updatedAt -> MUST NOT switch
+        Lead oldCreatedOnlyLead = buildExistingLead(formFollowUpStatus, counselor2, webSource);
+        oldCreatedOnlyLead.setCreatedAt(fixedNow.minusDays(45));
+        oldCreatedOnlyLead.setUpdatedAt(fixedNow.minusDays(40));
+        oldCreatedOnlyLead.setLastContactedAt(null);
+        oldCreatedOnlyLead.setNextFollowUpDate(null);
+        stubCandidateLookup(oldCreatedOnlyLead);
+        when(leadFollowUpRepository.findActiveFollowUpsByLeadId(oldCreatedOnlyLead.getId())).thenReturn(List.of());
+        when(leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(oldCreatedOnlyLead.getId())).thenReturn(List.of());
+
+        assertThrows(UnauthorizedException.class, () ->
+                leadService.create(manualDuplicateRequest("9876543210", "akshat@example.com", List.of(webSource.getId()))));
+        assertEquals(counselor2.getId(), oldCreatedOnlyLead.getAssignedTo().getId());
+    }
+
+    @Test
+    @DisplayName("30: Admin and Super Admin users NEVER trigger auto-allocation or follow-up switching")
+    void testAdminAndSuperAdminExclusion() throws Exception {
+        for (User privilegedUser : List.of(adminUser, systemUser)) {
+            setAuthenticatedUser(privilegedUser, UserDataScope.builder()
+                    .scopeType(UserDataScope.ScopeType.SYSTEM)
+                    .userId(privilegedUser.getId())
+                    .isAdmin(true)
+                    .build());
+
+            // Unallocated RAW lead remains unallocated when created by Admin / Super Admin
+            Lead unallocatedRaw = buildExistingLead(rawStatus, null, webSource);
+            stubCandidateLookup(unallocatedRaw);
+            LeadResponse rawRes = leadService.create(
+                    manualDuplicateRequest("9876543210", "akshat@example.com", List.of(metaSource.getId())));
+            assertTrue(rawRes.isExistingLeadMatched());
+            assertFalse(Boolean.TRUE.equals(rawRes.getAutoAllocatedOnDuplicate()));
+            assertNull(unallocatedRaw.getAssignedTo());
+
+            // Stale 30-day-old follow-up lead assigned to counselor2 remains assigned to counselor2
+            Lead staleFollowUpLead = buildExistingLead(formFollowUpStatus, counselor2, webSource);
+            staleFollowUpLead.setLastContactedAt(fixedNow.minusDays(30));
+            stubCandidateLookup(staleFollowUpLead);
+            LeadResponse fuRes = leadService.create(
+                    manualDuplicateRequest("9876543210", "akshat@example.com", List.of(metaSource.getId())));
+            assertTrue(fuRes.isExistingLeadMatched());
+            assertFalse(Boolean.TRUE.equals(fuRes.getAutoAllocatedOnDuplicate()));
+            assertEquals(counselor2.getId(), staleFollowUpLead.getAssignedTo().getId());
+        }
+        verify(leadAssignmentHistoryRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
     }
 }

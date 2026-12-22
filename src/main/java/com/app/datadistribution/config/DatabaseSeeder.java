@@ -76,6 +76,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 	private final com.app.datadistribution.repository.LeadSourceRepository leadSourceRepository;
 	private final com.app.datadistribution.repository.ProgramRepository programRepository;
 	private final com.app.datadistribution.repository.CourseRepository courseRepository;
+	private final com.app.datadistribution.repository.CrmSettingRepository crmSettingRepository;
 	private final com.app.datadistribution.entity.LeadSource leadSourceEntityHelper = null;
 	private final jakarta.persistence.EntityManager entityManager;
 
@@ -109,6 +110,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		backfillLeadCourseTypes();
 		cleanupActiveFollowUpsForRegisteredLeads();
 		seedDashboardCards();
+		seedCrmSettings();
 		log.info("Database seeding completed successfully!");
 	}
 
@@ -1064,6 +1066,37 @@ public class DatabaseSeeder implements CommandLineRunner {
 			log.info("Cleaned up orphaned active follow-ups for registered leads successfully.");
 		} catch (Exception e) {
 			log.warn("Non-destructive active follow-up cleanup for registered leads skipped or completed: {}", e.getMessage());
+		}
+	}
+
+	private void seedCrmSettings() {
+		try {
+			if (crmSettingRepository.findBySettingKeyAndIsDeletedFalse(
+					com.app.datadistribution.service.interfaces.ICrmConfigService.KEY_LEAD_AUTO_SWITCHING_DAYS).isEmpty()) {
+				com.app.datadistribution.entity.CrmSetting setting = com.app.datadistribution.entity.CrmSetting.builder()
+						.settingKey(com.app.datadistribution.service.interfaces.ICrmConfigService.KEY_LEAD_AUTO_SWITCHING_DAYS)
+						.settingValue(String.valueOf(com.app.datadistribution.service.interfaces.ICrmConfigService.DEFAULT_LEAD_AUTO_SWITCHING_DAYS))
+						.description("Number of days after which a duplicate lead in follow-up status becomes eligible for automatic switching.")
+						.build();
+				setting.setCreatedBy("SYSTEM");
+				crmSettingRepository.save(setting);
+				log.info("Seeded default CRM setting {} = {}",
+						setting.getSettingKey(), setting.getSettingValue());
+			}
+			if (crmSettingRepository.findBySettingKeyAndIsDeletedFalse(
+					com.app.datadistribution.service.impl.LeadAllocationRuleEngineServiceImpl.KEY_RULES_ENGINE_ENABLED).isEmpty()) {
+				com.app.datadistribution.entity.CrmSetting rulesSetting = com.app.datadistribution.entity.CrmSetting.builder()
+						.settingKey(com.app.datadistribution.service.impl.LeadAllocationRuleEngineServiceImpl.KEY_RULES_ENGINE_ENABLED)
+						.settingValue("true")
+						.description("Controls whether the dynamic CRM lead auto-allocation rules engine evaluates incoming unallocated leads.")
+						.build();
+				rulesSetting.setCreatedBy("SYSTEM");
+				crmSettingRepository.save(rulesSetting);
+				log.info("Seeded default CRM setting {} = {}",
+						rulesSetting.getSettingKey(), rulesSetting.getSettingValue());
+			}
+		} catch (Exception e) {
+			log.warn("Non-destructive CRM settings seed skipped or completed: {}", e.getMessage());
 		}
 	}
 }

@@ -413,6 +413,19 @@ public final class PermissionMetadataRegistry {
         reg(map, PermissionType.REPORT_ALL_DEPARTMENTS_VIEW, PermissionEntity.REPORT, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View All Departments Performance Reports");
         reg(map, PermissionType.REPORT_EXPORT, PermissionEntity.REPORT, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXPORT, "Export Performance Reports");
 
+        // ==========================================
+        // LEAD ALLOCATION RULES ENGINE & LOGS
+        // ==========================================
+        reg(map, PermissionType.LEAD_ALLOCATION_RULE_VIEW, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View Lead Auto-Allocation Rules");
+        reg(map, PermissionType.LEAD_ALLOCATION_RULE_CREATE, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.CREATE, "Create Lead Auto-Allocation Rules");
+        reg(map, PermissionType.LEAD_ALLOCATION_RULE_UPDATE, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.UPDATE, "Update Lead Auto-Allocation Rules");
+        reg(map, PermissionType.LEAD_ALLOCATION_RULE_DELETE, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.DELETE, "Delete Lead Auto-Allocation Rules");
+        reg(map, PermissionType.LEAD_ALLOCATION_RULE_ENABLE_DISABLE, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.MANAGE, "Enable/Disable Lead Auto-Allocation Rules");
+        reg(map, PermissionType.LEAD_ALLOCATION_LOG_VIEW, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View Lead Auto-Allocation Audit Logs");
+        reg(map, PermissionType.LEAD_ALLOCATION_LOG_EXPORT, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.EXPORT, "Export Lead Auto-Allocation Audit Logs");
+        reg(map, PermissionType.LEAD_ALLOCATION_CONFIGURATION_VIEW, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View Lead Auto-Allocation Configuration");
+        reg(map, PermissionType.LEAD_ALLOCATION_CONFIGURATION_UPDATE, PermissionEntity.LEAD, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.UPDATE, "Update Lead Auto-Allocation Configuration");
+
         return map;
     }
 
