@@ -18,4 +18,6 @@ public class UpdateCrmConfigRequest {
     @Min(value = 1, message = "Lead auto-switching days must be at least 1.")
     @Max(value = 3650, message = "Lead auto-switching days must not exceed 3650.")
     private Integer leadAutoSwitchingDays;
+
+    private String registrationFormUrl;
 }

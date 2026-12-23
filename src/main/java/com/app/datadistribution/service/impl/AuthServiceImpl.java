@@ -7,8 +7,12 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -64,40 +68,68 @@ public class AuthServiceImpl implements IAuthService {
     public LoginResponse login(LoginRequest loginRequest, HttpServletRequest httpRequest)
             throws AuthenticationFailedException, AccessDeniedException {
         
+        if (loginRequest == null || !StringUtils.hasText(loginRequest.getEmailOrUsername())
+                || !StringUtils.hasText(loginRequest.getPassword())) {
+            throw new AuthenticationFailedException("Email/username and password are required.");
+        }
+
         String identifier = loginRequest.getEmailOrUsername().trim().toLowerCase();
         String clientIp = extractClientIp(httpRequest);
-        String deviceInfo = httpRequest.getHeader("User-Agent");
+        String deviceInfo = httpRequest != null ? httpRequest.getHeader("User-Agent") : null;
 
         log.info("LOGIN ATTEMPT | Identifier: {} | IP: {}", identifier, clientIp);
 
         User user = userRepository.findByEmailIgnoreCaseOrUsernameIgnoreCase(identifier, identifier)
                 .orElseThrow(() -> {
-                    log.warn("LOGIN FAILED | Invalid credentials for: {}", identifier);
+                    log.warn("LOGIN FAILED | Account not found for identifier: {}", identifier);
                     activityLogService.logActivity(ActivityType.LOGIN_FAILED,
-                            "Failed login attempt for " + identifier, clientIp);
-                    return new AuthenticationFailedException("Invalid credentials");
+                            "Failed login attempt - account not found for " + identifier, clientIp);
+                    return new AuthenticationFailedException(
+                            "No account found with the provided email or username.");
                 });
 
         if (!user.isActive()) {
             log.warn("LOGIN BLOCKED | Account inactive: {}", user.getEmail());
             activityLogService.logActivity(ActivityType.LOGIN_FAILED, "Login blocked - account inactive", user.getEmail());
-            throw new AccessDeniedException("Account is inactive");
+            throw new AccessDeniedException("Your account is inactive. Please contact your administrator.");
         }
 
         if (user.isLocked()) {
             log.warn("LOGIN BLOCKED | Account locked: {}", user.getEmail());
             activityLogService.logActivity(ActivityType.LOGIN_FAILED, "Login blocked - account locked", user.getEmail());
-            throw new AccessDeniedException("Account is locked");
+            throw new AccessDeniedException("Your account is locked. Please contact your administrator.");
         }
 
         if (!user.isEmailVerified()) {
             log.warn("LOGIN BLOCKED | Email not verified: {}", user.getEmail());
             activityLogService.logActivity(ActivityType.LOGIN_FAILED, "Login blocked - email not verified", user.getEmail());
-            throw new AuthenticationFailedException("Email is not verified");
+            throw new AuthenticationFailedException(
+                    "Your email address is not verified yet. Please verify your email before logging in.");
         }
 
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(user.getUsername(), loginRequest.getPassword()));
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(user.getUsername(), loginRequest.getPassword()));
+        } catch (BadCredentialsException ex) {
+            log.warn("LOGIN FAILED | Incorrect password for user: {}", user.getEmail());
+            activityLogService.logActivity(ActivityType.LOGIN_FAILED,
+                    "Failed login attempt - incorrect password", user.getEmail());
+            throw new AuthenticationFailedException(
+                    "Incorrect password. Please check your password and try again.", ex);
+        } catch (DisabledException ex) {
+            log.warn("LOGIN BLOCKED | Disabled account for user: {}", user.getEmail());
+            throw new AccessDeniedException("Your account is inactive. Please contact your administrator.");
+        } catch (LockedException ex) {
+            log.warn("LOGIN BLOCKED | Locked account for user: {}", user.getEmail());
+            throw new AccessDeniedException("Your account is locked. Please contact your administrator.");
+        } catch (AuthenticationException ex) {
+            log.warn("LOGIN FAILED | Authentication error for user {}: {}", user.getEmail(), ex.getMessage());
+            activityLogService.logActivity(ActivityType.LOGIN_FAILED,
+                    "Failed login attempt: " + ex.getMessage(), user.getEmail());
+            throw new AuthenticationFailedException(
+                    "Authentication failed. Please check your credentials and try again.", ex);
+        }
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
@@ -304,6 +336,9 @@ public class AuthServiceImpl implements IAuthService {
     }
 
     public static String extractClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return "unknown";
+        }
         String ip = request.getHeader("X-Forwarded-For");
         if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
             ip = request.getHeader("X-Real-IP");

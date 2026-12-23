@@ -65,6 +65,14 @@ public class FileStorageService {
             throw new BadRequestException("Unsupported file extension: " + extension);
         }
 
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new BadRequestException("Could not read uploaded image bytes.");
+        }
+        validateImageSignature(bytes, extension);
+
         String uniqueFileName = UUID.randomUUID().toString() + extension;
 
         Path baseRoot = getStorageBasePath();
@@ -82,7 +90,7 @@ public class FileStorageService {
                 throw new BadRequestException("Invalid file location path detected");
             }
 
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+            Files.write(targetLocation, bytes);
 
             String relativePath = subFolder.endsWith("/") ? subFolder + uniqueFileName : subFolder + "/" + uniqueFileName;
             String cleanPublicUrl = publicUrl.endsWith("/") ? publicUrl.substring(0, publicUrl.length() - 1) : publicUrl;
@@ -142,10 +150,74 @@ public class FileStorageService {
         }
     }
 
+    public byte[] loadFileBytes(String storageUrlOrKey) {
+        if (storageUrlOrKey == null || storageUrlOrKey.isBlank()) {
+            return null;
+        }
+        try {
+            Path filePath = resolveSafeStoragePath(storageUrlOrKey);
+            if (filePath == null || !Files.exists(filePath) || !Files.isRegularFile(filePath)) {
+                return null;
+            }
+            return Files.readAllBytes(filePath);
+        } catch (IOException e) {
+            log.warn("Could not read stored file {}: {}", storageUrlOrKey, e.getMessage());
+            return null;
+        }
+    }
+
+    public String detectMediaType(String storageUrlOrKey) {
+        if (storageUrlOrKey == null) {
+            return "application/octet-stream";
+        }
+        String lower = storageUrlOrKey.toLowerCase();
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        return "application/octet-stream";
+    }
+
     public String getPublicUrl(String relativePath) {
         if (relativePath == null || relativePath.isBlank()) return "";
         String cleanPublicUrl = publicUrl.endsWith("/") ? publicUrl.substring(0, publicUrl.length() - 1) : publicUrl;
         String cleanRel = relativePath.startsWith("/") ? relativePath.substring(1) : relativePath;
         return cleanPublicUrl + "/" + cleanRel;
+    }
+
+    private Path resolveSafeStoragePath(String storageUrlOrKey) {
+        String cleanPublicUrl = publicUrl.endsWith("/") ? publicUrl.substring(0, publicUrl.length() - 1) : publicUrl;
+        String relativePath = storageUrlOrKey.replace(cleanPublicUrl, "");
+        if (relativePath.startsWith("/")) {
+            relativePath = relativePath.substring(1);
+        }
+        Path baseRoot = getStorageBasePath();
+        Path resolved = baseRoot.resolve(relativePath).normalize();
+        if (!resolved.startsWith(baseRoot)) {
+            log.warn("Blocked path traversal access: {}", storageUrlOrKey);
+            return null;
+        }
+        return resolved;
+    }
+
+    private void validateImageSignature(byte[] bytes, String extension) throws BadRequestException {
+        if (bytes == null || bytes.length < 12) {
+            throw new BadRequestException("Uploaded file is too small or not a valid image.");
+        }
+        boolean isPng = bytes[0] == (byte) 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+                && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A;
+        boolean isJpeg = bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xD8 && bytes[2] == (byte) 0xFF;
+        boolean isWebp = bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+
+        boolean matchesExtension = switch (extension) {
+            case ".png" -> isPng;
+            case ".jpg", ".jpeg" -> isJpeg;
+            case ".webp" -> isWebp;
+            default -> false;
+        };
+        if (!matchesExtension) {
+            throw new BadRequestException("Invalid image file content for extension " + extension
+                    + ". Please upload a genuine PNG, JPG/JPEG, or WEBP image.");
+        }
     }
 }

@@ -64,6 +64,11 @@ class DashboardOperationalUserExclusionTest {
 
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
+    @org.junit.jupiter.api.AfterEach
+    void tearDownSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
     private User superAdmin;
     private User stdAdmin;
     private User hodUserDeptA;

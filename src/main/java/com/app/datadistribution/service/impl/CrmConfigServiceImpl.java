@@ -1,5 +1,9 @@
 package com.app.datadistribution.service.impl;
 
+import java.net.URI;
+import java.time.LocalDateTime;
+import java.util.Optional;
+
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -22,8 +26,11 @@ public class CrmConfigServiceImpl implements ICrmConfigService {
 
     private static final int MIN_SWITCHING_DAYS = 1;
     private static final int MAX_SWITCHING_DAYS = 3650;
+    private static final int MAX_URL_LENGTH = 500;
     private static final String SWITCHING_DAYS_DESCRIPTION =
             "Number of days after which a duplicate lead in follow-up status becomes eligible for automatic switching.";
+    private static final String REGISTRATION_URL_DESCRIPTION =
+            "Dynamic student registration form URL injected into {{registrationFormLink}} for WhatsApp messaging.";
 
     private final CrmSettingRepository crmSettingRepository;
 
@@ -32,13 +39,25 @@ public class CrmConfigServiceImpl implements ICrmConfigService {
     public CrmConfigResponse getConfig() {
         CrmSetting setting = crmSettingRepository.findBySettingKeyAndIsDeletedFalse(KEY_LEAD_AUTO_SWITCHING_DAYS)
                 .orElse(null);
+        CrmSetting urlSetting = crmSettingRepository.findBySettingKeyAndIsDeletedFalse(KEY_WHATSAPP_REGISTRATION_FORM_URL)
+                .orElse(null);
 
         int days = parseSwitchingDays(setting);
+        String regUrl = normalizeStoredUrl(urlSetting);
+        LocalDateTime latestUpdatedAt = latestTimestamp(
+                setting != null ? setting.getUpdatedAt() : null,
+                urlSetting != null ? urlSetting.getUpdatedAt() : null);
+        String latestUpdatedBy = (urlSetting != null && urlSetting.getUpdatedAt() != null
+                && (setting == null || setting.getUpdatedAt() == null || urlSetting.getUpdatedAt().isAfter(setting.getUpdatedAt())))
+                ? urlSetting.getUpdatedBy()
+                : (setting != null ? setting.getUpdatedBy() : null);
+
         return CrmConfigResponse.builder()
                 .leadAutoSwitchingDays(days)
                 .defaultLeadAutoSwitchingDays(DEFAULT_LEAD_AUTO_SWITCHING_DAYS)
-                .updatedAt(setting != null ? setting.getUpdatedAt() : null)
-                .updatedBy(setting != null ? setting.getUpdatedBy() : null)
+                .registrationFormUrl(regUrl)
+                .updatedAt(latestUpdatedAt)
+                .updatedBy(latestUpdatedBy)
                 .build();
     }
 
@@ -51,6 +70,15 @@ public class CrmConfigServiceImpl implements ICrmConfigService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<String> getRegistrationFormUrl() {
+        CrmSetting setting = crmSettingRepository.findBySettingKeyAndIsDeletedFalse(KEY_WHATSAPP_REGISTRATION_FORM_URL)
+                .orElse(null);
+        String url = normalizeStoredUrl(setting);
+        return (url == null || url.isBlank()) ? Optional.empty() : Optional.of(url);
+    }
+
+    @Override
     @Transactional
     public CrmConfigResponse updateConfig(UpdateCrmConfigRequest request) throws BadRequestException {
         if (request == null || request.getLeadAutoSwitchingDays() == null) {
@@ -60,6 +88,11 @@ public class CrmConfigServiceImpl implements ICrmConfigService {
         if (days < MIN_SWITCHING_DAYS || days > MAX_SWITCHING_DAYS) {
             throw new BadRequestException("Lead auto-switching days must be between "
                     + MIN_SWITCHING_DAYS + " and " + MAX_SWITCHING_DAYS + ".");
+        }
+
+        String normalizedUrl = null;
+        if (request.getRegistrationFormUrl() != null) {
+            normalizedUrl = validateAndNormalizeUrl(request.getRegistrationFormUrl());
         }
 
         String actor = resolveCurrentActor();
@@ -79,14 +112,71 @@ public class CrmConfigServiceImpl implements ICrmConfigService {
         }
 
         CrmSetting saved = crmSettingRepository.saveAndFlush(setting);
+
+        String savedUrl;
+        if (normalizedUrl != null) {
+            CrmSetting urlSetting = crmSettingRepository.findBySettingKeyAndIsDeletedFalse(KEY_WHATSAPP_REGISTRATION_FORM_URL)
+                    .orElseGet(() -> CrmSetting.builder()
+                            .settingKey(KEY_WHATSAPP_REGISTRATION_FORM_URL)
+                            .description(REGISTRATION_URL_DESCRIPTION)
+                            .build());
+            urlSetting.setSettingValue(normalizedUrl);
+            if (urlSetting.getDescription() == null || urlSetting.getDescription().isBlank()) {
+                urlSetting.setDescription(REGISTRATION_URL_DESCRIPTION);
+            }
+            urlSetting.setUpdatedBy(actor);
+            if (urlSetting.getId() == null && urlSetting.getCreatedBy() == null) {
+                urlSetting.setCreatedBy(actor);
+            }
+            crmSettingRepository.saveAndFlush(urlSetting);
+            savedUrl = normalizedUrl;
+            log.info("CRM setting {} updated by {}", KEY_WHATSAPP_REGISTRATION_FORM_URL, actor);
+        } else {
+            savedUrl = getRegistrationFormUrl().orElse("");
+        }
+
         log.info("CRM setting {} updated to {} days by {}", KEY_LEAD_AUTO_SWITCHING_DAYS, days, actor);
 
         return CrmConfigResponse.builder()
                 .leadAutoSwitchingDays(days)
                 .defaultLeadAutoSwitchingDays(DEFAULT_LEAD_AUTO_SWITCHING_DAYS)
+                .registrationFormUrl(savedUrl)
                 .updatedAt(saved.getUpdatedAt())
                 .updatedBy(saved.getUpdatedBy())
                 .build();
+    }
+
+    private String validateAndNormalizeUrl(String rawUrl) throws BadRequestException {
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.length() > MAX_URL_LENGTH) {
+            throw new BadRequestException("Registration form URL must not exceed " + MAX_URL_LENGTH + " characters.");
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) || uri.getHost() == null) {
+                throw new BadRequestException("Registration form URL must be a valid http:// or https:// URL.");
+            }
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Registration form URL is not a valid URL.");
+        }
+        return trimmed;
+    }
+
+    private String normalizeStoredUrl(CrmSetting urlSetting) {
+        if (urlSetting == null || urlSetting.getSettingValue() == null) {
+            return "";
+        }
+        return urlSetting.getSettingValue().trim();
+    }
+
+    private LocalDateTime latestTimestamp(LocalDateTime a, LocalDateTime b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.isAfter(b) ? a : b;
     }
 
     private int parseSwitchingDays(CrmSetting setting) {

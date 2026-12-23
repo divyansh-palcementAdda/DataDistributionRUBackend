@@ -40,7 +40,7 @@ public class DataSegregationPermissionServiceImpl implements IDataSegregationPer
                     .forEach(authorities::add);
         }
 
-        if (auth.getPrincipal() instanceof org.springframework.security.core.userdetails.UserDetails userDetails) {
+        if (authorities.isEmpty() && auth.getPrincipal() instanceof org.springframework.security.core.userdetails.UserDetails userDetails) {
             if (userDetails.getAuthorities() != null) {
                 userDetails.getAuthorities().stream()
                         .filter(java.util.Objects::nonNull)

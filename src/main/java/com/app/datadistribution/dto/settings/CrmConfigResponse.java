@@ -14,6 +14,7 @@ import lombok.NoArgsConstructor;
 public class CrmConfigResponse {
     private Integer leadAutoSwitchingDays;
     private Integer defaultLeadAutoSwitchingDays;
+    private String registrationFormUrl;
     private LocalDateTime updatedAt;
     private String updatedBy;
 }

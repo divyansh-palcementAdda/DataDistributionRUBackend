@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -90,11 +91,46 @@ public class GlobalExceptionHandler {
 				.body(ApiResponse.error(ex.getMessage(), HttpStatus.UNPROCESSABLE_ENTITY.value()));
 	}
 
+	@ExceptionHandler(AuthenticationFailedException.class)
+	public ResponseEntity<ApiResponse<Void>> handleAuthenticationFailed(AuthenticationFailedException ex) {
+		String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
+				? ex.getMessage()
+				: "Authentication failed. Please check your credentials.";
+		log.warn("Authentication failed: {}", message);
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+				.body(ApiResponse.error(message, HttpStatus.UNAUTHORIZED.value()));
+	}
+
 	@ExceptionHandler(BadCredentialsException.class)
 	public ResponseEntity<ApiResponse<Void>> handleBadCredentials(BadCredentialsException ex) {
 		log.warn("Bad credentials: {}", ex.getMessage());
 		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-				.body(ApiResponse.error("Invalid username or password", HttpStatus.UNAUTHORIZED.value()));
+				.body(ApiResponse.error("Incorrect password. Please check your password and try again.",
+						HttpStatus.UNAUTHORIZED.value()));
+	}
+
+	@ExceptionHandler(AuthenticationException.class)
+	public ResponseEntity<ApiResponse<Void>> handleAuthenticationException(AuthenticationException ex) {
+		String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
+				? ex.getMessage()
+				: "Authentication failed";
+		log.warn("Authentication error: {}", message);
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+				.body(ApiResponse.error(message, HttpStatus.UNAUTHORIZED.value()));
+	}
+
+	@ExceptionHandler(UserNotFoundException.class)
+	public ResponseEntity<ApiResponse<Void>> handleUserNotFound(UserNotFoundException ex) {
+		log.warn("User not found: {}", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.NOT_FOUND)
+				.body(ApiResponse.error(ex.getMessage(), HttpStatus.NOT_FOUND.value()));
+	}
+
+	@ExceptionHandler(EmailAlreadyExistException.class)
+	public ResponseEntity<ApiResponse<Void>> handleEmailAlreadyExist(EmailAlreadyExistException ex) {
+		log.warn("Email already exists: {}", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.CONFLICT)
+				.body(ApiResponse.error(ex.getMessage(), HttpStatus.CONFLICT.value()));
 	}
 
 	@ExceptionHandler(UnauthorizedException.class)

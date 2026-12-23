@@ -78,7 +78,10 @@ public class DataSegregationIntegrationTest {
         UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                 userDetails, null, authList
         );
-        SecurityContextHolder.getContext().setAuthentication(auth);
+        org.springframework.security.core.context.SecurityContext context =
+                SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(auth);
+        SecurityContextHolder.setContext(context);
     }
 
     private void authenticateAsAdmin() {
