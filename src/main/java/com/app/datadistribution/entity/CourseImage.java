@@ -36,6 +36,18 @@ public class CourseImage extends BaseEntity {
     @Column(name = "display_name", length = 150)
     private String displayName;
 
+    @Column(name = "description", length = 500)
+    private String description;
+
+    @Column(name = "category", length = 100)
+    private String category;
+
+    @Column(name = "mime_type", length = 100)
+    private String mimeType;
+
+    @Column(name = "file_size")
+    private Long fileSize;
+
     @Column(name = "display_order", nullable = false)
     @Builder.Default
     private int displayOrder = 0;

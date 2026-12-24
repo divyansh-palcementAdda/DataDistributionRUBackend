@@ -28,17 +28,20 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.app.datadistribution.common.ApiResponse;
 import com.app.datadistribution.dto.whatsapp.CoursePosterDTO;
+import com.app.datadistribution.dto.whatsapp.CoursePosterMetadataRequest;
 import com.app.datadistribution.dto.whatsapp.CourseWhatsAppBulkUploadResponse;
 import com.app.datadistribution.dto.whatsapp.CourseWhatsAppMessageRequest;
 import com.app.datadistribution.dto.whatsapp.CourseWhatsAppMessageResponse;
 import com.app.datadistribution.dto.whatsapp.CourseWhatsAppPreviewRequest;
 import com.app.datadistribution.dto.whatsapp.CourseWhatsAppPreviewResponse;
+import com.app.datadistribution.dto.whatsapp.CourseWhatsAppResolvedTemplateDTO;
 import com.app.datadistribution.dto.whatsapp.MultiCourseWhatsAppPrepareRequest;
 import com.app.datadistribution.dto.whatsapp.MultiCourseWhatsAppPrepareResponse;
 import com.app.datadistribution.dto.whatsapp.WhatsAppAttemptLogResponse;
 import com.app.datadistribution.dto.whatsapp.WhatsAppAttemptRecordRequest;
 import com.app.datadistribution.dto.whatsapp.WhatsAppMessageTypeOptionDTO;
 import com.app.datadistribution.enums.WhatsAppMessageType;
+import com.app.datadistribution.enums.WhatsAppTemplateScope;
 import com.app.datadistribution.exception.BadRequestException;
 import com.app.datadistribution.exception.UnauthorizedException;
 import com.app.datadistribution.service.interfaces.ICourseWhatsAppBulkImportService;
@@ -86,17 +89,30 @@ public class CourseWhatsAppController {
 
     @GetMapping("/course-messages")
     @PreAuthorize("hasAuthority('COURSE_WHATSAPP_MESSAGE_VIEW')")
-    @Operation(summary = "List configured Course WhatsApp messages with filters and pagination")
+    @Operation(summary = "List configured Course & Global WhatsApp templates with filters and pagination")
     public ResponseEntity<ApiResponse<Page<CourseWhatsAppMessageResponse>>> getCourseMessages(
             @RequestParam(required = false) UUID courseId,
             @RequestParam(required = false) UUID programId,
             @RequestParam(required = false) WhatsAppMessageType messageType,
+            @RequestParam(required = false) WhatsAppTemplateScope scope,
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(required = false) String search,
             @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(ApiResponse.success(
                 "Course WhatsApp messages retrieved successfully",
-                whatsAppService.getMessages(courseId, programId, messageType, enabled, search, pageable),
+                whatsAppService.getMessages(courseId, programId, messageType, scope, enabled, search, pageable),
+                HttpStatus.OK.value()));
+    }
+
+    @GetMapping("/course-messages/resolve")
+    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE')")
+    @Operation(summary = "Resolve the effective WhatsApp template (course-specific first, global fallback) and active posters for a course")
+    public ResponseEntity<ApiResponse<CourseWhatsAppResolvedTemplateDTO>> resolveTemplateForCourse(
+            @RequestParam UUID courseId,
+            @RequestParam WhatsAppMessageType messageType) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Resolved WhatsApp template retrieved successfully",
+                whatsAppService.resolveTemplateForCourse(courseId, messageType),
                 HttpStatus.OK.value()));
     }
 
@@ -111,8 +127,8 @@ public class CourseWhatsAppController {
     }
 
     @PostMapping("/course-messages")
-    @PreAuthorize("hasAuthority('COURSE_WHATSAPP_MESSAGE_CREATE')")
-    @Operation(summary = "Create a Course WhatsApp message")
+    @PreAuthorize("hasAuthority('COURSE_WHATSAPP_MESSAGE_CREATE') and (#request.scope != T(com.app.datadistribution.enums.WhatsAppTemplateScope).GLOBAL or hasAuthority('WHATSAPP_TEMPLATE_GLOBAL_MANAGE'))")
+    @Operation(summary = "Create a Course-specific or Global WhatsApp message template")
     public ResponseEntity<ApiResponse<CourseWhatsAppMessageResponse>> createCourseMessage(
             @Valid @RequestBody CourseWhatsAppMessageRequest request) throws BadRequestException {
         CourseWhatsAppMessageResponse created = whatsAppService.createMessage(request);
@@ -121,8 +137,8 @@ public class CourseWhatsAppController {
     }
 
     @PutMapping("/course-messages/{id}")
-    @PreAuthorize("hasAuthority('COURSE_WHATSAPP_MESSAGE_UPDATE')")
-    @Operation(summary = "Update a Course WhatsApp message")
+    @PreAuthorize("hasAuthority('COURSE_WHATSAPP_MESSAGE_UPDATE') and (#request.scope != T(com.app.datadistribution.enums.WhatsAppTemplateScope).GLOBAL or hasAuthority('WHATSAPP_TEMPLATE_GLOBAL_MANAGE'))")
+    @Operation(summary = "Update a Course-specific or Global WhatsApp message template")
     public ResponseEntity<ApiResponse<CourseWhatsAppMessageResponse>> updateCourseMessage(
             @PathVariable UUID id,
             @Valid @RequestBody CourseWhatsAppMessageRequest request) throws BadRequestException {
@@ -235,8 +251,8 @@ public class CourseWhatsAppController {
     }
 
     @GetMapping("/courses/{courseId}/poster")
-    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
-    @Operation(summary = "Get configured WhatsApp poster metadata for a course")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_VIEW', 'COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
+    @Operation(summary = "Get configured primary/default WhatsApp poster metadata for a course")
     public ResponseEntity<ApiResponse<CoursePosterDTO>> getCoursePoster(@PathVariable UUID courseId) {
         return ResponseEntity.ok(ApiResponse.success(
                 "Course poster details retrieved",
@@ -244,11 +260,27 @@ public class CourseWhatsAppController {
                 HttpStatus.OK.value()));
     }
 
+    @GetMapping("/courses/{courseId}/posters")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_VIEW', 'COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
+    @Operation(summary = "List all Course Poster images for a course")
+    public ResponseEntity<ApiResponse<List<CoursePosterDTO>>> getCoursePosters(
+            @PathVariable UUID courseId,
+            @RequestParam(value = "activeOnly", defaultValue = "false") boolean activeOnly) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Course posters retrieved successfully",
+                whatsAppService.getCoursePosters(courseId, activeOnly),
+                HttpStatus.OK.value()));
+    }
+
     @GetMapping("/courses/{courseId}/poster/file")
-    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_VIEW', 'COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
     @Operation(summary = "Stream authenticated Course Poster image bytes")
-    public ResponseEntity<byte[]> getCoursePosterFile(@PathVariable UUID courseId) throws BadRequestException {
-        ICourseWhatsAppService.PosterFileData fileData = whatsAppService.getCoursePosterFile(courseId);
+    public ResponseEntity<byte[]> getCoursePosterFile(
+            @PathVariable UUID courseId,
+            @RequestParam(value = "posterId", required = false) UUID posterId) throws BadRequestException {
+        ICourseWhatsAppService.PosterFileData fileData = posterId != null
+                ? whatsAppService.getCoursePosterFile(courseId, posterId)
+                : whatsAppService.getCoursePosterFile(courseId);
         MediaType mediaType = MediaType.parseMediaType(fileData.contentType());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileData.fileName() + "\"")
@@ -257,8 +289,99 @@ public class CourseWhatsAppController {
                 .body(fileData.bytes());
     }
 
+    @GetMapping("/courses/{courseId}/posters/{posterId}/file")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_VIEW', 'COURSE_WHATSAPP_MESSAGE_VIEW', 'STUDENT_WHATSAPP_MESSAGE_PREPARE', 'COURSE_IMAGE_VIEW', 'COURSE_VIEW')")
+    @Operation(summary = "Stream authenticated Course Poster image bytes by poster ID")
+    public ResponseEntity<byte[]> getCoursePosterFileById(
+            @PathVariable UUID courseId,
+            @PathVariable UUID posterId) throws BadRequestException {
+        ICourseWhatsAppService.PosterFileData fileData = whatsAppService.getCoursePosterFile(courseId, posterId);
+        MediaType mediaType = MediaType.parseMediaType(fileData.contentType());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileData.fileName() + "\"")
+                .cacheControl(CacheControl.noCache())
+                .contentType(mediaType)
+                .body(fileData.bytes());
+    }
+
+    @PostMapping(value = "/courses/{courseId}/posters", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPLOAD', 'COURSE_IMAGE_UPLOAD', 'COURSE_WHATSAPP_MESSAGE_CREATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_UPDATE')")
+    @Operation(summary = "Upload one or multiple Course Poster images for a course")
+    public ResponseEntity<ApiResponse<List<CoursePosterDTO>>> uploadCoursePosters(
+            @PathVariable UUID courseId,
+            @RequestParam(value = "files", required = false) List<MultipartFile> files,
+            @RequestParam(value = "file", required = false) MultipartFile singleFile,
+            @RequestParam(value = "displayNames", required = false) List<String> displayNames,
+            @RequestParam(value = "displayName", required = false) String singleDisplayName,
+            @RequestParam(value = "description", required = false) String description,
+            @RequestParam(value = "category", required = false) String category) throws BadRequestException {
+        List<MultipartFile> effectiveFiles = (files != null && !files.isEmpty())
+                ? files
+                : (singleFile != null ? List.of(singleFile) : List.of());
+        List<String> effectiveNames = (displayNames != null && !displayNames.isEmpty())
+                ? displayNames
+                : (singleDisplayName != null ? List.of(singleDisplayName) : List.of());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(
+                        "Course poster(s) uploaded successfully",
+                        whatsAppService.uploadCoursePosters(courseId, effectiveFiles, effectiveNames, description, category),
+                        HttpStatus.CREATED.value()));
+    }
+
+    @PutMapping("/courses/{courseId}/posters/{posterId}")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPDATE', 'COURSE_IMAGE_UPDATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_UPDATE')")
+    @Operation(summary = "Update Course Poster metadata (name, description, category, order, active, default)")
+    public ResponseEntity<ApiResponse<CoursePosterDTO>> updateCoursePosterMetadata(
+            @PathVariable UUID courseId,
+            @PathVariable UUID posterId,
+            @Valid @RequestBody CoursePosterMetadataRequest request) throws BadRequestException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Course poster metadata updated successfully",
+                whatsAppService.updateCoursePosterMetadata(courseId, posterId, request),
+                HttpStatus.OK.value()));
+    }
+
+    @PutMapping(value = "/courses/{courseId}/posters/{posterId}/file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPLOAD', 'COURSE_POSTER_UPDATE', 'COURSE_IMAGE_UPDATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_UPDATE')")
+    @Operation(summary = "Replace an existing Course Poster image file")
+    public ResponseEntity<ApiResponse<CoursePosterDTO>> replaceCoursePosterFile(
+            @PathVariable UUID courseId,
+            @PathVariable UUID posterId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "displayName", required = false) String displayName,
+            @RequestParam(value = "description", required = false) String description,
+            @RequestParam(value = "category", required = false) String category) throws BadRequestException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Course poster image file replaced successfully",
+                whatsAppService.replaceCoursePosterFile(courseId, posterId, file, displayName, description, category),
+                HttpStatus.OK.value()));
+    }
+
+    @PatchMapping("/courses/{courseId}/posters/{posterId}/toggle-active")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPDATE', 'COURSE_IMAGE_UPDATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_UPDATE')")
+    @Operation(summary = "Enable or disable a specific Course Poster")
+    public ResponseEntity<ApiResponse<CoursePosterDTO>> toggleCoursePosterActive(
+            @PathVariable UUID courseId,
+            @PathVariable UUID posterId,
+            @RequestParam boolean active) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Course poster status updated successfully",
+                whatsAppService.toggleCoursePosterActive(courseId, posterId, active),
+                HttpStatus.OK.value()));
+    }
+
+    @DeleteMapping("/courses/{courseId}/posters/{posterId}")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_DELETE', 'COURSE_IMAGE_DELETE', 'COURSE_WHATSAPP_MESSAGE_DELETE', 'COURSE_UPDATE')")
+    @Operation(summary = "Delete a specific Course Poster")
+    public ResponseEntity<ApiResponse<Void>> deleteCoursePoster(
+            @PathVariable UUID courseId,
+            @PathVariable UUID posterId) {
+        whatsAppService.deleteCoursePoster(courseId, posterId);
+        return ResponseEntity.ok(ApiResponse.success("Course poster deleted successfully", null, HttpStatus.OK.value()));
+    }
+
     @PostMapping(value = "/courses/{courseId}/poster", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_CREATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_UPLOAD', 'COURSE_UPDATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPLOAD', 'COURSE_WHATSAPP_MESSAGE_CREATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_UPLOAD', 'COURSE_UPDATE')")
     @Operation(summary = "Upload or replace Course Poster image")
     public ResponseEntity<ApiResponse<CoursePosterDTO>> uploadCoursePoster(
             @PathVariable UUID courseId,
@@ -272,7 +395,7 @@ public class CourseWhatsAppController {
     }
 
     @PutMapping(value = "/courses/{courseId}/poster", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_CREATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_UPLOAD', 'COURSE_UPDATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_UPDATE', 'COURSE_POSTER_UPLOAD', 'COURSE_WHATSAPP_MESSAGE_CREATE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_UPLOAD', 'COURSE_UPDATE')")
     @Operation(summary = "Replace Course Poster image")
     public ResponseEntity<ApiResponse<CoursePosterDTO>> replaceCoursePoster(
             @PathVariable UUID courseId,
@@ -285,7 +408,7 @@ public class CourseWhatsAppController {
     }
 
     @DeleteMapping("/courses/{courseId}/poster")
-    @PreAuthorize("hasAnyAuthority('COURSE_WHATSAPP_MESSAGE_DELETE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_DELETE', 'COURSE_UPDATE')")
+    @PreAuthorize("hasAnyAuthority('COURSE_POSTER_DELETE', 'COURSE_WHATSAPP_MESSAGE_DELETE', 'COURSE_WHATSAPP_MESSAGE_UPDATE', 'COURSE_IMAGE_DELETE', 'COURSE_UPDATE')")
     @Operation(summary = "Remove Course Poster image")
     public ResponseEntity<ApiResponse<Void>> removeCoursePoster(@PathVariable UUID courseId) {
         whatsAppService.removeCoursePoster(courseId);

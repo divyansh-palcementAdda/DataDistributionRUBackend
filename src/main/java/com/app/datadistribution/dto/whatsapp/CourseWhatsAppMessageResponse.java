@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.app.datadistribution.enums.WhatsAppMessageType;
+import com.app.datadistribution.enums.WhatsAppTemplateScope;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -17,6 +18,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class CourseWhatsAppMessageResponse {
     private UUID id;
+    private WhatsAppTemplateScope scope;
+    private String scopeDisplay;
+    private String applicableCoursesSummary;
     private UUID courseId;
     private String courseName;
     private String courseCode;
@@ -32,6 +36,7 @@ public class CourseWhatsAppMessageResponse {
     private boolean enabled;
     private String notes;
     private boolean hasPoster;
+    private int activePosterCount;
     private UUID posterImageId;
     private String posterDisplayName;
     private String posterFileEndpoint;

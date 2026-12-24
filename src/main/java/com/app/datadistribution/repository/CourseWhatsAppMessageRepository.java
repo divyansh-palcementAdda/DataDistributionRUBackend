@@ -18,6 +18,7 @@ import org.springframework.stereotype.Repository;
 
 import com.app.datadistribution.entity.CourseWhatsAppMessage;
 import com.app.datadistribution.enums.WhatsAppMessageType;
+import com.app.datadistribution.enums.WhatsAppTemplateScope;
 
 @Repository
 public interface CourseWhatsAppMessageRepository
@@ -30,12 +31,18 @@ public interface CourseWhatsAppMessageRepository
     @EntityGraph(attributePaths = {"course", "course.programs", "program"})
     Optional<CourseWhatsAppMessage> findByIdAndIsDeletedFalse(UUID id);
 
-    // Fetches matching record regardless of soft-delete flag so upsert can reactivate without violating uk_cwm_course_message_type.
+    // Fetches matching record regardless of soft-delete flag so upsert can reactivate without violating uk_cwm_scope_message_type.
     @EntityGraph(attributePaths = {"course", "program"})
     Optional<CourseWhatsAppMessage> findByCourseIdAndMessageType(UUID courseId, WhatsAppMessageType messageType);
 
     @EntityGraph(attributePaths = {"course", "course.programs", "program"})
     Optional<CourseWhatsAppMessage> findByCourseIdAndMessageTypeAndIsDeletedFalse(UUID courseId, WhatsAppMessageType messageType);
+
+    Optional<CourseWhatsAppMessage> findByTemplateScopeAndMessageType(WhatsAppTemplateScope templateScope, WhatsAppMessageType messageType);
+
+    Optional<CourseWhatsAppMessage> findByTemplateScopeAndMessageTypeAndIsDeletedFalse(WhatsAppTemplateScope templateScope, WhatsAppMessageType messageType);
+
+    List<CourseWhatsAppMessage> findByTemplateScopeAndIsDeletedFalseOrderByMessageTypeAsc(WhatsAppTemplateScope templateScope);
 
     @EntityGraph(attributePaths = {"course", "course.programs", "program"})
     @Query("SELECT m FROM CourseWhatsAppMessage m WHERE m.course.id IN :courseIds AND m.messageType = :messageType AND m.isDeleted = false")

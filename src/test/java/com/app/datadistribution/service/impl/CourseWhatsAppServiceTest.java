@@ -322,7 +322,7 @@ class CourseWhatsAppServiceTest {
         MockMultipartFile file = new MockMultipartFile("file", "new.png", "image/png", new byte[]{1, 2, 3});
         when(fileStorageService.storeFile(eq(file), any())).thenReturn("/uploads/courses/bba/new.png");
         when(fileStorageService.exists("/uploads/courses/bba/new.png")).thenReturn(true);
-        when(fileStorageService.detectMediaType("/uploads/courses/bba/new.png")).thenReturn("image/png");
+        lenient().when(fileStorageService.detectMediaType("/uploads/courses/bba/new.png")).thenReturn("image/png");
 
         CoursePosterDTO uploaded = whatsAppService.uploadOrReplaceCoursePoster(bbaCourse.getId(), file, "MBA Poster 2027");
         assertTrue(uploaded.isHasPoster());
@@ -459,6 +459,11 @@ class CourseWhatsAppServiceTest {
                 PermissionType.COURSE_WHATSAPP_MESSAGE_UPDATE,
                 PermissionType.COURSE_WHATSAPP_MESSAGE_DELETE,
                 PermissionType.COURSE_WHATSAPP_MESSAGE_BULK_IMPORT,
+                PermissionType.WHATSAPP_TEMPLATE_GLOBAL_MANAGE,
+                PermissionType.COURSE_POSTER_VIEW,
+                PermissionType.COURSE_POSTER_UPLOAD,
+                PermissionType.COURSE_POSTER_UPDATE,
+                PermissionType.COURSE_POSTER_DELETE,
                 PermissionType.STUDENT_WHATSAPP_MESSAGE_PREPARE,
                 PermissionType.STUDENT_WHATSAPP_MESSAGE_SEND_ACTION,
                 PermissionType.STUDENT_WHATSAPP_MESSAGE_HISTORY_VIEW);
@@ -467,5 +472,291 @@ class CourseWhatsAppServiceTest {
             assertNotNull(PermissionMetadataRegistry.getMetadata(perm),
                     "Missing permission metadata for " + perm);
         }
+    }
+
+    @Test
+    void multiPosterLifecycle_UploadFiveToggleDisableReplaceDeleteAndFilterActiveOnly() throws Exception {
+        when(courseRepository.findById(bbaCourse.getId())).thenReturn(Optional.of(bbaCourse));
+        List<CourseImage> storedImages = new java.util.ArrayList<>();
+        when(courseImageRepository.findByCourseIdAndIsDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(bbaCourse.getId()))
+                .thenAnswer(inv -> storedImages.stream().filter(i -> !i.isDeleted()).toList());
+        when(courseImageRepository.findByCourseIdAndActiveTrueAndIsDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(bbaCourse.getId()))
+                .thenAnswer(inv -> storedImages.stream().filter(i -> !i.isDeleted() && i.isActive()).toList());
+        when(courseImageRepository.save(any(CourseImage.class))).thenAnswer(inv -> {
+            CourseImage img = inv.getArgument(0);
+            if (img.getId() == null) {
+                img.setId(UUID.randomUUID());
+                storedImages.add(img);
+            }
+            return img;
+        });
+        when(courseImageRepository.findByIdAndCourseIdAndIsDeletedFalse(any(UUID.class), eq(bbaCourse.getId())))
+                .thenAnswer(inv -> {
+                    UUID pid = inv.getArgument(0);
+                    return storedImages.stream().filter(i -> !i.isDeleted() && i.getId().equals(pid)).findFirst();
+                });
+
+        List<org.springframework.web.multipart.MultipartFile> files = List.of(
+                new MockMultipartFile("files", "admission.png", "image/png", new byte[]{1, 2, 3}),
+                new MockMultipartFile("files", "specialization.png", "image/png", new byte[]{1, 2, 4}),
+                new MockMultipartFile("files", "scholarship.png", "image/png", new byte[]{1, 2, 5}),
+                new MockMultipartFile("files", "career.png", "image/png", new byte[]{1, 2, 6}),
+                new MockMultipartFile("files", "campus.png", "image/png", new byte[]{1, 2, 7})
+        );
+        when(fileStorageService.storeFile(any(), any())).thenAnswer(inv -> {
+            MockMultipartFile f = inv.getArgument(0);
+            return "/uploads/courses/bba/" + f.getOriginalFilename();
+        });
+        when(fileStorageService.exists(any())).thenReturn(true);
+
+        List<CoursePosterDTO> created = whatsAppService.uploadCoursePosters(
+                bbaCourse.getId(),
+                files,
+                List.of("Admission Poster", "Specialization Poster", "Scholarship Poster", "Career Poster", "Campus Poster"),
+                "MBA Admission Pack",
+                "Admission");
+
+        assertEquals(5, created.size());
+        assertEquals("Admission Poster", created.get(0).getDisplayName());
+        assertEquals("Campus Poster", created.get(4).getDisplayName());
+        assertEquals(5, whatsAppService.getCoursePosters(bbaCourse.getId(), true).size());
+
+        // Disable Scholarship Poster -> excluded from activeOnly=true
+        UUID scholarshipId = created.get(2).getId();
+        CoursePosterDTO disabled = whatsAppService.toggleCoursePosterActive(bbaCourse.getId(), scholarshipId, false);
+        assertFalse(disabled.isActive());
+        assertEquals(4, whatsAppService.getCoursePosters(bbaCourse.getId(), true).size());
+        assertEquals(5, whatsAppService.getCoursePosters(bbaCourse.getId(), false).size());
+
+        // Replace Specialization Poster file
+        UUID specId = created.get(1).getId();
+        MockMultipartFile replacementFile = new MockMultipartFile("file", "spec_v2.png", "image/png", new byte[]{9, 9, 9});
+        CoursePosterDTO replaced = whatsAppService.replaceCoursePosterFile(
+                bbaCourse.getId(), specId, replacementFile, "Specialization Poster V2", "Updated", "Brochure");
+        assertEquals("Specialization Poster V2", replaced.getDisplayName());
+        verify(fileStorageService).deleteFile("/uploads/courses/bba/specialization.png");
+
+        // Delete Campus Poster
+        UUID campusId = created.get(4).getId();
+        whatsAppService.deleteCoursePoster(bbaCourse.getId(), campusId);
+        verify(fileStorageService).deleteFile("/uploads/courses/bba/campus.png");
+        assertEquals(4, whatsAppService.getCoursePosters(bbaCourse.getId(), false).size());
+    }
+
+    @Test
+    void globalTemplateAndCourseOverride_ShouldResolveWithPrecedenceAcrossCoursesAndEnforceRbac() throws Exception {
+        // Without WHATSAPP_TEMPLATE_GLOBAL_MANAGE -> denied
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        "counselor_initiator",
+                        "N/A",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("COURSE_WHATSAPP_MESSAGE_CREATE"))));
+
+        com.app.datadistribution.dto.whatsapp.CourseWhatsAppMessageRequest globalReq =
+                com.app.datadistribution.dto.whatsapp.CourseWhatsAppMessageRequest.builder()
+                        .scope(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL)
+                        .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                        .title("Global Intro")
+                        .messageBody("Hello {{studentName}}, welcome to {{courseName}} (Fee: {{courseFees}}, Duration: {{courseDuration}}). Counselor: {{academicCounselorName}}.")
+                        .enabled(true)
+                        .build();
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.security.access.AccessDeniedException.class,
+                () -> whatsAppService.createMessage(globalReq));
+
+        // With WHATSAPP_TEMPLATE_GLOBAL_MANAGE -> allowed
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        "admin_user",
+                        "N/A",
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("WHATSAPP_TEMPLATE_GLOBAL_MANAGE"))));
+
+        when(messageRepository.findByTemplateScopeAndMessageType(
+                com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL,
+                WhatsAppMessageType.COURSE_INTRODUCTION)).thenReturn(Optional.empty());
+        when(messageRepository.save(any(CourseWhatsAppMessage.class))).thenAnswer(inv -> {
+            CourseWhatsAppMessage m = inv.getArgument(0);
+            if (m.getId() == null) m.setId(UUID.randomUUID());
+            m.syncScopeFields();
+            return m;
+        });
+
+        com.app.datadistribution.dto.whatsapp.CourseWhatsAppMessageResponse createdGlobal = whatsAppService.createMessage(globalReq);
+        assertEquals(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL, createdGlobal.getScope());
+        assertNull(createdGlobal.getCourseId());
+
+        // Use this single GLOBAL template across BBA, BCA, and a newly created MBA course (Course C)
+        Course mbaCourse = Course.builder()
+                .courseName("MBA Core Dual")
+                .courseCode("MBA-03")
+                .duration(2)
+                .durationUnit("Years")
+                .fees(150000.0)
+                .programs(new HashSet<>(Set.of(ugProgram)))
+                .build();
+        mbaCourse.setId(UUID.randomUUID());
+
+        CourseWhatsAppMessage globalEntity = CourseWhatsAppMessage.builder()
+                .templateScope(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL)
+                .scopeKey(CourseWhatsAppMessage.GLOBAL_SCOPE_KEY)
+                .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                .title("Global Intro")
+                .messageBody(globalReq.getMessageBody())
+                .enabled(true)
+                .build();
+        globalEntity.setId(createdGlobal.getId());
+
+        CourseWhatsAppMessage bbaOverride = CourseWhatsAppMessage.builder()
+                .templateScope(com.app.datadistribution.enums.WhatsAppTemplateScope.COURSE)
+                .scopeKey(bbaCourse.getId().toString())
+                .course(bbaCourse)
+                .program(ugProgram)
+                .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                .title("BBA Specialized Intro")
+                .messageBody("Special BBA track for {{studentName}} in {{courseName}}.")
+                .enabled(true)
+                .build();
+        bbaOverride.setId(UUID.randomUUID());
+
+        when(leadRepository.findById(lead.getId())).thenReturn(Optional.of(lead));
+        when(courseRepository.findAllById(any())).thenAnswer(inv -> {
+            java.util.Collection<UUID> ids = inv.getArgument(0);
+            List<Course> list = new java.util.ArrayList<>();
+            if (ids.contains(bbaCourse.getId())) list.add(bbaCourse);
+            if (ids.contains(bcaCourse.getId())) list.add(bcaCourse);
+            if (ids.contains(mbaCourse.getId())) list.add(mbaCourse);
+            return list;
+        });
+        when(messageRepository.findByCourseIdsAndMessageTypeAndIsDeletedFalse(
+                any(),
+                eq(WhatsAppMessageType.COURSE_INTRODUCTION)))
+                .thenReturn(List.of(bbaOverride));
+        when(messageRepository.findByTemplateScopeAndMessageTypeAndIsDeletedFalse(
+                com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL,
+                WhatsAppMessageType.COURSE_INTRODUCTION))
+                .thenReturn(Optional.of(globalEntity));
+
+        MultiCourseWhatsAppPrepareResponse res = whatsAppService.prepareMultiCourseMessages(
+                lead.getId(),
+                MultiCourseWhatsAppPrepareRequest.builder()
+                        .courseIds(List.of(bbaCourse.getId(), bcaCourse.getId(), mbaCourse.getId()))
+                        .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                        .build());
+
+        assertEquals(3, res.getItems().size());
+        // Course A uses Course-specific override
+        assertTrue(res.getItems().get(0).isValid());
+        assertEquals(com.app.datadistribution.enums.WhatsAppTemplateScope.COURSE, res.getItems().get(0).getTemplateScope());
+        assertEquals("COURSE", res.getItems().get(0).getTemplateResolutionSource());
+        assertTrue(res.getItems().get(0).getRenderedMessage().contains("Special BBA track"));
+
+        // Course B & newly created Course C dynamically use the single Global template with their own Fees/Duration
+        assertTrue(res.getItems().get(1).isValid());
+        assertEquals(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL, res.getItems().get(1).getTemplateScope());
+        assertEquals("GLOBAL", res.getItems().get(1).getTemplateResolutionSource());
+        assertTrue(res.getItems().get(1).getRenderedMessage().contains("BCA AI & ML"));
+
+        assertTrue(res.getItems().get(2).isValid());
+        assertEquals(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL, res.getItems().get(2).getTemplateScope());
+        assertTrue(res.getItems().get(2).getRenderedMessage().contains("MBA Core Dual"));
+        assertTrue(res.getItems().get(2).getRenderedMessage().contains("150,000"));
+
+        // Disable global template -> Course B (without override) fails cleanly while Course A override remains valid
+        globalEntity.setEnabled(false);
+        MultiCourseWhatsAppPrepareResponse afterDisable = whatsAppService.prepareMultiCourseMessages(
+                lead.getId(),
+                MultiCourseWhatsAppPrepareRequest.builder()
+                        .courseIds(List.of(bbaCourse.getId(), bcaCourse.getId()))
+                        .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                        .build());
+
+        assertTrue(afterDisable.getItems().get(0).isValid());
+        assertFalse(afterDisable.getItems().get(1).isValid());
+        assertTrue(afterDisable.getItems().get(1).getValidationError().contains("Global"));
+        assertTrue(afterDisable.getItems().get(1).getValidationError().contains("disabled"));
+    }
+
+    @Test
+    void independentPosterSelection_AllowsAnyPosterForCourseAndRejectsCrossCoursePoster() throws Exception {
+        CourseImage bbaPoster1 = CourseImage.builder()
+                .course(bbaCourse).imageUrl("/uploads/courses/bba/p1.png").displayName("Admission").displayOrder(0).active(true).build();
+        bbaPoster1.setId(UUID.randomUUID());
+        CourseImage bbaPoster2 = CourseImage.builder()
+                .course(bbaCourse).imageUrl("/uploads/courses/bba/p2.png").displayName("Scholarship").displayOrder(1).active(true).build();
+        bbaPoster2.setId(UUID.randomUUID());
+        CourseImage bcaPoster1 = CourseImage.builder()
+                .course(bcaCourse).imageUrl("/uploads/courses/bca/p1.png").displayName("BCA Lab").displayOrder(0).active(true).build();
+        bcaPoster1.setId(UUID.randomUUID());
+
+        CourseWhatsAppMessage globalIntro = CourseWhatsAppMessage.builder()
+                .templateScope(com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL)
+                .scopeKey(CourseWhatsAppMessage.GLOBAL_SCOPE_KEY)
+                .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                .messageBody("Hello {{studentName}}, details for {{courseName}}.")
+                .enabled(true)
+                .build();
+        globalIntro.setId(UUID.randomUUID());
+
+        when(leadRepository.findById(lead.getId())).thenReturn(Optional.of(lead));
+        when(courseRepository.findAllById(any())).thenAnswer(inv -> {
+            java.util.Collection<UUID> ids = inv.getArgument(0);
+            List<Course> list = new java.util.ArrayList<>();
+            if (ids.contains(bbaCourse.getId())) list.add(bbaCourse);
+            if (ids.contains(bcaCourse.getId())) list.add(bcaCourse);
+            return list;
+        });
+        when(messageRepository.findByCourseIdsAndMessageTypeAndIsDeletedFalse(any(), eq(WhatsAppMessageType.COURSE_INTRODUCTION)))
+                .thenReturn(List.of());
+        when(messageRepository.findByTemplateScopeAndMessageTypeAndIsDeletedFalse(
+                com.app.datadistribution.enums.WhatsAppTemplateScope.GLOBAL, WhatsAppMessageType.COURSE_INTRODUCTION))
+                .thenReturn(Optional.of(globalIntro));
+
+        when(courseImageRepository.findByCourseIdAndActiveTrueAndIsDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(bbaCourse.getId()))
+                .thenReturn(List.of(bbaPoster1, bbaPoster2));
+        when(courseImageRepository.findByCourseIdAndActiveTrueAndIsDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(bcaCourse.getId()))
+                .thenReturn(List.of(bcaPoster1));
+        when(fileStorageService.exists(any())).thenReturn(true);
+
+        // 1) Multi-poster course without pinned default starts unselected while returning all 2 active posters
+        MultiCourseWhatsAppPrepareResponse initialRes = whatsAppService.prepareMultiCourseMessages(
+                lead.getId(),
+                MultiCourseWhatsAppPrepareRequest.builder()
+                        .courseIds(List.of(bbaCourse.getId(), bcaCourse.getId()))
+                        .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                        .build());
+
+        PreparedCourseWhatsAppMessageDTO bbaItem = initialRes.getItems().get(0);
+        assertTrue(bbaItem.isValid());
+        assertEquals(2, bbaItem.getAvailablePosters().size());
+        assertNull(bbaItem.getPosterImageId());
+        assertFalse(bbaItem.isHasPoster());
+
+        // 2) Explicitly select Poster #2 for BBA while using Global template
+        MultiCourseWhatsAppPrepareResponse chosenRes = whatsAppService.prepareMultiCourseMessages(
+                lead.getId(),
+                MultiCourseWhatsAppPrepareRequest.builder()
+                        .courseIds(List.of(bbaCourse.getId(), bcaCourse.getId()))
+                        .selectedPosterIds(java.util.Map.of(bbaCourse.getId(), bbaPoster2.getId()))
+                        .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                        .build());
+
+        assertTrue(chosenRes.getItems().get(0).isHasPoster());
+        assertEquals(bbaPoster2.getId(), chosenRes.getItems().get(0).getPosterImageId());
+        assertEquals("Scholarship", chosenRes.getItems().get(0).getPosterDisplayName());
+        assertEquals(bcaPoster1.getId(), chosenRes.getItems().get(1).getPosterImageId());
+
+        // 3) Cross-course poster tampering rejected cleanly
+        when(courseImageRepository.findByIdAndCourseIdAndIsDeletedFalse(bcaPoster1.getId(), bbaCourse.getId()))
+                .thenReturn(Optional.empty());
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.app.datadistribution.exception.BadRequestException.class,
+                () -> whatsAppService.prepareMultiCourseMessages(
+                        lead.getId(),
+                        MultiCourseWhatsAppPrepareRequest.builder()
+                                .courseIds(List.of(bbaCourse.getId()))
+                                .selectedPosterIds(java.util.Map.of(bbaCourse.getId(), bcaPoster1.getId()))
+                                .messageType(WhatsAppMessageType.COURSE_INTRODUCTION)
+                                .build()));
     }
 }

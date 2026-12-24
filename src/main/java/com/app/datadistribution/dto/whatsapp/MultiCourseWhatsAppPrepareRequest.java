@@ -1,6 +1,8 @@
 package com.app.datadistribution.dto.whatsapp;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.app.datadistribution.enums.WhatsAppMessageType;
@@ -23,6 +25,10 @@ public class MultiCourseWhatsAppPrepareRequest {
 
     @NotNull(message = "Message type is required")
     private WhatsAppMessageType messageType;
+
+    private Map<UUID, UUID> selectedPosterIds;
+
+    private Set<UUID> skipPosterCourseIds;
 
     private boolean useAlternateNumber;
 

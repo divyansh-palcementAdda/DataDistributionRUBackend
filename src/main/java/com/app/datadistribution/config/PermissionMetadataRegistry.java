@@ -434,6 +434,11 @@ public final class PermissionMetadataRegistry {
         reg(map, PermissionType.COURSE_WHATSAPP_MESSAGE_UPDATE, PermissionEntity.COURSE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Update Course WhatsApp Messages");
         reg(map, PermissionType.COURSE_WHATSAPP_MESSAGE_DELETE, PermissionEntity.COURSE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.DELETE, "Delete Course WhatsApp Messages");
         reg(map, PermissionType.COURSE_WHATSAPP_MESSAGE_BULK_IMPORT, PermissionEntity.COURSE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPLOAD, "Bulk Import Course WhatsApp Messages via Excel");
+        reg(map, PermissionType.WHATSAPP_TEMPLATE_GLOBAL_MANAGE, PermissionEntity.COURSE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.MANAGE, "Create and Manage Global WhatsApp Templates (All Courses)");
+        reg(map, PermissionType.COURSE_POSTER_VIEW, PermissionEntity.COURSE_IMAGE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Course WhatsApp Posters");
+        reg(map, PermissionType.COURSE_POSTER_UPLOAD, PermissionEntity.COURSE_IMAGE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPLOAD, "Upload Course WhatsApp Posters");
+        reg(map, PermissionType.COURSE_POSTER_UPDATE, PermissionEntity.COURSE_IMAGE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Update and Toggle Course WhatsApp Posters");
+        reg(map, PermissionType.COURSE_POSTER_DELETE, PermissionEntity.COURSE_IMAGE, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.DELETE, "Delete Course WhatsApp Posters");
         reg(map, PermissionType.STUDENT_WHATSAPP_MESSAGE_PREPARE, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Prepare Personalized Student WhatsApp Messages");
         reg(map, PermissionType.STUDENT_WHATSAPP_MESSAGE_SEND_ACTION, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Open WhatsApp Web/Desktop and Record Send Attempts");
         reg(map, PermissionType.STUDENT_WHATSAPP_MESSAGE_HISTORY_VIEW, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Student WhatsApp Messaging Audit History");

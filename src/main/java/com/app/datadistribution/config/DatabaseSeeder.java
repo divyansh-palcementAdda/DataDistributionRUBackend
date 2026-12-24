@@ -331,7 +331,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		Set<Permission> adminPermissions = filterPermissions(allPermissions,
 				"USER_", "AUTH_", "LEAD_", "LEADSOURCE_", "LEAD_STATUS_",
 				"BOARD_", "GRADE_", "DASHBOARD_", "COURSE_", "PROGRAM_", "FOLLOWUP_",
-				"FOLLOW_UP_", "FEEDBACK_", "DEPARTMENT_", "ROLE_", "PERMISSION_", "DROPDOWN_", "DATA_SEGREGATION_", "USER_ACTIVITY_", "EMAIL_", "INFO_PANEL_", "REPORT_", "STUDENT_WHATSAPP_");
+				"FOLLOW_UP_", "FEEDBACK_", "DEPARTMENT_", "ROLE_", "PERMISSION_", "DROPDOWN_", "DATA_SEGREGATION_", "USER_ACTIVITY_", "EMAIL_", "INFO_PANEL_", "REPORT_", "STUDENT_WHATSAPP_", "WHATSAPP_");
 		syncRoleDefaultPermissions(RoleType.ADMIN.name(), "Administrator Role", adminPermissions);
 
 		// 3. HOD Role (Department-level Operational & Management Access)
@@ -379,8 +379,9 @@ public class DatabaseSeeder implements CommandLineRunner {
 							|| n.equals(PermissionType.DEPARTMENT_DATA_VIEW.name())
 							|| n.equals(PermissionType.DEPARTMENT_DATA_CREATE.name())
 							|| n.equals(PermissionType.DEPARTMENT_DATA_UPDATE.name())
-							|| (n.startsWith("COURSE_") && !n.startsWith("COURSE_WHATSAPP_MESSAGE_"))
+							|| (n.startsWith("COURSE_") && !n.startsWith("COURSE_WHATSAPP_MESSAGE_") && !n.startsWith("COURSE_POSTER_"))
 							|| n.equals(PermissionType.COURSE_WHATSAPP_MESSAGE_VIEW.name())
+							|| n.equals(PermissionType.COURSE_POSTER_VIEW.name())
 							|| n.startsWith("STUDENT_WHATSAPP_MESSAGE_")
 							|| n.startsWith("PROGRAM_")
 							|| (n.startsWith("LEAD_STATUS_") && !n.equals(PermissionType.LEAD_STATUS_HISTORY_CLEAR.name()))
@@ -436,6 +437,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 							|| n.equals(PermissionType.COURSE_TEMPLATE_SEND_WHATSAPP.name())
 							|| n.equals(PermissionType.COURSE_TEMPLATE_IMAGE_SELECT.name())
 							|| n.equals(PermissionType.COURSE_IMAGE_VIEW.name())
+							|| n.equals(PermissionType.COURSE_POSTER_VIEW.name())
 							|| n.equals(PermissionType.COURSE_USP_VIEW.name())
 							|| n.equals(PermissionType.COURSE_WHATSAPP_MESSAGE_VIEW.name())
 							|| n.equals(PermissionType.STUDENT_WHATSAPP_MESSAGE_PREPARE.name())

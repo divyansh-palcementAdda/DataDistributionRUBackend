@@ -39,6 +39,7 @@ import com.app.datadistribution.entity.Course;
 import com.app.datadistribution.entity.CourseWhatsAppMessage;
 import com.app.datadistribution.entity.Program;
 import com.app.datadistribution.enums.WhatsAppMessageType;
+import com.app.datadistribution.enums.WhatsAppTemplateScope;
 import com.app.datadistribution.exception.BadRequestException;
 import com.app.datadistribution.exception.ResourcesNotFoundException;
 import com.app.datadistribution.repository.CourseRepository;
@@ -215,6 +216,8 @@ public class CourseWhatsAppBulkImportServiceImpl implements ICourseWhatsAppBulkI
 
                 CourseWhatsAppMessage entity = existingOpt.orElseGet(CourseWhatsAppMessage::new);
                 entity.setDeleted(false);
+                entity.setTemplateScope(WhatsAppTemplateScope.COURSE);
+                entity.setScopeKey(matchedCourse.getId().toString().toLowerCase(Locale.ROOT));
                 entity.setCourse(matchedCourse);
                 entity.setProgram(matchedProgram);
                 entity.setMessageType(messageType);
