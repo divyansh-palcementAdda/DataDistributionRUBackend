@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -360,6 +361,7 @@ public class LeadServiceImpl implements ILeadService {
         Lead lead = leadMapper.toEntity(request);
         lead.setLeadCode(leadCode);
         lead.setLeadSources(sources);
+        lead.recordLeadSourcesInOrder(sources);
         lead.setInterestedCourses(finalInterestedCourses);
         lead.setAssignedTo(assignedTo);
         lead.setCreatedByUser(currentUser);
@@ -492,6 +494,7 @@ public class LeadServiceImpl implements ILeadService {
         Lead lead = leadMapper.toEntity(request);
         lead.setLeadCode(leadCode);
         lead.setLeadSources(sources);
+        lead.recordLeadSourcesInOrder(sources);
         lead.setInterestedCourses(finalInterestedCourses);
         lead.setAssignedTo(assignedTo);
         lead.setCreatedByUser(systemUser);
@@ -689,7 +692,7 @@ public class LeadServiceImpl implements ILeadService {
                 : null);
         validateAndApplyVisitPlanning(lead, request.getPlanningToVisitUniversity(), request.getVisitDate(),
                 request.getVisitTime(), request.getVisitRemarks());
-        lead.setLeadSources(sources);
+        lead.updateLeadSourcesPreservingOrder(sources);
         lead.setSourceDetails(request.getSourceDetails());
         lead.setRemarks(request.getRemarks());
         lead.setAssignedTo(assignedTo);
@@ -1737,9 +1740,9 @@ public class LeadServiceImpl implements ILeadService {
 
     private Set<LeadSource> resolveLeadSources(List<UUID> leadSourceIds) {
         if (leadSourceIds == null || leadSourceIds.isEmpty()) {
-            return new HashSet<>();
+            return new LinkedHashSet<>();
         }
-        Set<LeadSource> sources = new HashSet<>();
+        Set<LeadSource> sources = new LinkedHashSet<>();
         for (UUID id : leadSourceIds) {
             LeadSource source = leadSourceRepository.findById(id)
                     .filter(s -> !s.isDeleted())

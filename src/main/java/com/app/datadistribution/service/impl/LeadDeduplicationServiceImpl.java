@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -199,7 +200,7 @@ public class LeadDeduplicationServiceImpl implements ILeadDeduplicationService {
         }
 
         // 7. Evaluate Lead Source Preservation & Association (Rule E)
-        Set<LeadSource> sourcesToAdd = new HashSet<>();
+        Set<LeadSource> sourcesToAdd = new LinkedHashSet<>();
         if (incomingSource != null && incomingSource.getId() != null) {
             Set<UUID> existingSourceIds = selectedLead.getLeadSources() != null
                     ? selectedLead.getLeadSources().stream()
@@ -282,17 +283,20 @@ public class LeadDeduplicationServiceImpl implements ILeadDeduplicationService {
             }
         }
 
-        // Add additional sources idempotently
+        // Add additional sources idempotently in arrival sequence
         if (matchResult.getNewSourcesToAdd() != null && !matchResult.getNewSourcesToAdd().isEmpty()) {
+            lead.ensureLeadSourceOrderInitialized();
             if (lead.getLeadSources() == null) {
-                lead.setLeadSources(new HashSet<>());
+                lead.setLeadSources(new LinkedHashSet<>());
             }
             for (LeadSource src : matchResult.getNewSourcesToAdd()) {
                 boolean exists = lead.getLeadSources().stream()
                         .anyMatch(s -> s.getId() != null && s.getId().equals(src.getId()));
                 if (!exists) {
-                    lead.getLeadSources().add(src);
+                    lead.appendLeadSourceInOrder(src);
                     log.info("Associated additional source '{}' with lead {}", src.getName(), lead.getLeadCode());
+                } else {
+                    lead.appendLeadSourceInOrder(src);
                 }
             }
         }
@@ -513,9 +517,10 @@ public class LeadDeduplicationServiceImpl implements ILeadDeduplicationService {
     }
 
     private LeadCandidateSummaryDTO toCandidateSummary(Lead lead) {
-        List<String> sources = lead.getLeadSources() != null
-                ? lead.getLeadSources().stream().map(LeadSource::getName).filter(Objects::nonNull).toList()
-                : List.of();
+        List<String> sources = lead.getOrderedLeadSources().stream()
+                .map(LeadSource::getName)
+                .filter(Objects::nonNull)
+                .toList();
 
         List<String> courses = lead.getInterestedCourses() != null
                 ? lead.getInterestedCourses().stream().map(Course::getCourseName).filter(Objects::nonNull).toList()

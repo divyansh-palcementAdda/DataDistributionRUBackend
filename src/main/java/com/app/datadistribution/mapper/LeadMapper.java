@@ -120,8 +120,7 @@ public interface LeadMapper {
 
         List<LeadSourceResponse> leadSourcesDtos = null;
         if (lead.getLeadSources() != null) {
-            leadSourcesDtos = lead.getLeadSources().stream()
-                    .filter(s -> !s.isDeleted())
+            leadSourcesDtos = lead.getOrderedLeadSources().stream()
                     .map(this::toDto)
                     .collect(java.util.stream.Collectors.toList());
         }
@@ -258,6 +257,8 @@ public interface LeadMapper {
     @Mapping(target = "updatedAt", ignore = true)
     @Mapping(target = "deleted", ignore = true)
     @Mapping(target = "leadSources", ignore = true)
+    @Mapping(target = "leadSourceOrder", ignore = true)
+    @Mapping(target = "orderedLeadSources", ignore = true)
     @Mapping(target = "interestedCourses", ignore = true)
     @Mapping(target = "currentStatus", ignore = true)
     @Mapping(target = "board", ignore = true)

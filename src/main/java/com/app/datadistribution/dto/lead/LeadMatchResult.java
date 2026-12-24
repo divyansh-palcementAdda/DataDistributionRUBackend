@@ -5,6 +5,7 @@ import com.app.datadistribution.entity.Lead;
 import com.app.datadistribution.entity.LeadSource;
 import com.app.datadistribution.entity.Program;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -37,7 +38,7 @@ public class LeadMatchResult {
     private Set<Course> newCoursesToAdd = new HashSet<>();
 
     @Builder.Default
-    private Set<LeadSource> newSourcesToAdd = new HashSet<>();
+    private Set<LeadSource> newSourcesToAdd = new LinkedHashSet<>();
 
     @Builder.Default
     private Set<Program> newProgramsToAdd = new HashSet<>();
@@ -55,7 +56,7 @@ public class LeadMatchResult {
                 .status(MatchStatus.NO_MATCH)
                 .matchReason(reason)
                 .newCoursesToAdd(new HashSet<>())
-                .newSourcesToAdd(new HashSet<>())
+                .newSourcesToAdd(new LinkedHashSet<>())
                 .newProgramsToAdd(new HashSet<>())
                 .build();
     }

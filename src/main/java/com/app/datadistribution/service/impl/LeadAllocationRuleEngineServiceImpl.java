@@ -1247,8 +1247,9 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
             User actor,
             String initiatingSource) {
 
-        LeadSource primarySource = (lead.getLeadSources() != null && !lead.getLeadSources().isEmpty())
-                ? lead.getLeadSources().iterator().next()
+        List<LeadSource> orderedSources = lead.getOrderedLeadSources();
+        LeadSource primarySource = (orderedSources != null && !orderedSources.isEmpty())
+                ? orderedSources.get(0)
                 : null;
         Course primaryCourse = lead.getCourse() != null
                 ? lead.getCourse()

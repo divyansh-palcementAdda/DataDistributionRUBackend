@@ -446,5 +446,129 @@ class LeadDeduplicationServiceTest {
         assertEquals("EXACT_DUPLICATE", diag.getMatchClassification());
         assertEquals(2, diag.getCandidateCount());
     }
+
+    @Test
+    @DisplayName("Chronological Source Order: 1st -> 2nd -> 3rd sequence preserved even after HashSet scramble")
+    void testLeadSourceSequence_PreservedAcrossMultipleSubmissionsEvenWhenHashSetScramblesOrder() {
+        // Deliberately pick UUIDs so lexicographical/hash order differs from arrival order:
+        // 1st arrived has UUID ffff..., 2nd arrived has 0000..., 3rd arrived has 5555...
+        LeadSource firstSource = LeadSource.builder().name("Website - Virtual Tour").code("WEBSITE_VIRTUAL_TOUR").build();
+        firstSource.setId(UUID.fromString("ffffffff-0000-0000-0000-000000000001"));
+
+        LeadSource secondSource = LeadSource.builder().name("WEBSITE REGISTRATION").code("WEBSITE_REGISTRATION").build();
+        secondSource.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+
+        LeadSource thirdSource = LeadSource.builder().name("Meta Ads").code("META_ADS").build();
+        thirdSource.setId(UUID.fromString("55555555-0000-0000-0000-000000000003"));
+
+        Lead lead = Lead.builder()
+                .leadCode("LEAD-SEQ-01")
+                .fullName("Sequence Test Lead")
+                .phoneNumber("9998887776")
+                .leadSources(new java.util.LinkedHashSet<>(List.of(firstSource)))
+                .active(true)
+                .build();
+        lead.setId(UUID.randomUUID());
+        lead.recordLeadSourcesInOrder(List.of(firstSource));
+
+        when(leadRepository.findCandidateLeadsByPhone("9998887776", "9998887776")).thenReturn(List.of(lead));
+        when(leadRepository.save(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(leadStatusHistoryRepository.save(any(LeadStatusHistory.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 2nd source arrives
+        LeadMatchResult secondMatch = deduplicationService.matchLead("Sequence Test Lead", "9998887776", null, secondSource, Set.of(), Set.of());
+        assertTrue(secondMatch.isMatched());
+        deduplicationService.enrichAndSaveMatchedLead(lead, LeadRequest.builder().sourceDetails("Website Form: WEBSITE REGISTRATION").build(), secondMatch, testUser, "2nd enquiry");
+
+        // 3rd source arrives
+        LeadMatchResult thirdMatch = deduplicationService.matchLead("Sequence Test Lead", "9998887776", null, thirdSource, Set.of(), Set.of());
+        assertTrue(thirdMatch.isMatched());
+        deduplicationService.enrichAndSaveMatchedLead(lead, LeadRequest.builder().sourceDetails("Meta Lead Form").build(), thirdMatch, testUser, "3rd enquiry");
+
+        // Re-submitting 1st source must NOT alter order
+        LeadMatchResult repeatFirst = deduplicationService.matchLead("Sequence Test Lead", "9998887776", null, firstSource, Set.of(), Set.of());
+        deduplicationService.enrichAndSaveMatchedLead(lead, LeadRequest.builder().build(), repeatFirst, testUser, "Repeat 1st");
+
+        // Simulate Hibernate/MySQL returning leadSources in scrambled Set order (2nd, 3rd, 1st)
+        lead.setLeadSources(new java.util.LinkedHashSet<>(List.of(secondSource, thirdSource, firstSource)));
+
+        List<LeadSource> ordered = lead.getOrderedLeadSources();
+        assertEquals(3, ordered.size());
+        assertEquals(firstSource.getId(), ordered.get(0).getId());
+        assertEquals(secondSource.getId(), ordered.get(1).getId());
+        assertEquals(thirdSource.getId(), ordered.get(2).getId());
+    }
+
+    @Test
+    @DisplayName("Legacy Multi-Source Lead without leadSourceOrder falls back to sourceDetails chronological order")
+    void testLeadSourceSequence_LegacyLeadWithoutLeadSourceOrder_UsesSourceDetailsOrder() {
+        LeadSource virtualTour = LeadSource.builder().name("Website - Virtual Tour").code("WEBSITE_VIRTUAL_TOUR").build();
+        virtualTour.setId(UUID.fromString("b6a1beef-257b-407a-8907-da816e17d058"));
+
+        LeadSource websiteReg = LeadSource.builder().name("WEBSITE REGISTRATION").code("WEBSITE_REGISTRATION").build();
+        websiteReg.setId(UUID.fromString("5466e388-8c49-41cb-9c53-ea6b03440dca"));
+
+        Lead legacyLead = Lead.builder()
+                .leadCode("LEAD-LEGACY-01")
+                .fullName("Legacy Lead")
+                .phoneNumber("9112233445")
+                // Stored/loaded in reverse order [WEBSITE REGISTRATION, Website - Virtual Tour]
+                .leadSources(new java.util.LinkedHashSet<>(List.of(websiteReg, virtualTour)))
+                .sourceDetails("Website Form: Website - Virtual Tour | External ID: b6a1beef-257b-407a-8907-da816e17d058 | URL: https://test.renaissance.ac.in/ | Website Form: WEBSITE REGISTRATION | External ID: 5466e388-8c49-41cb-9c53-ea6b03440dca | URL: https://test.renaissance.ac.in/")
+                .active(true)
+                .build();
+        legacyLead.setId(UUID.randomUUID());
+
+        List<LeadSource> ordered = legacyLead.getOrderedLeadSources();
+        assertEquals(2, ordered.size());
+        assertEquals("Website - Virtual Tour", ordered.get(0).getName());
+        assertEquals("WEBSITE REGISTRATION", ordered.get(1).getName());
+
+        // Editing sources preserves existing chronological order and appends 3rd source
+        LeadSource googleAds = LeadSource.builder().name("Google Ads").code("GOOGLE_ADS").build();
+        googleAds.setId(UUID.fromString("11111111-1111-1111-1111-111111111111"));
+        legacyLead.updateLeadSourcesPreservingOrder(List.of(websiteReg, googleAds, virtualTour));
+
+        List<LeadSource> afterEdit = legacyLead.getOrderedLeadSources();
+        assertEquals(3, afterEdit.size());
+        assertEquals("Website - Virtual Tour", afterEdit.get(0).getName());
+        assertEquals("WEBSITE REGISTRATION", afterEdit.get(1).getName());
+        assertEquals("Google Ads", afterEdit.get(2).getName());
+    }
+
+    @Test
+    @DisplayName("LeadMapper.toResponse emits leadSources in exact chronological sequence")
+    void testLeadMapper_PreservesOrderedLeadSourcesInDto() {
+        com.app.datadistribution.mapper.UserMapper mockUserMapper = mock(com.app.datadistribution.mapper.UserMapper.class);
+        com.app.datadistribution.mapper.LeadMapperImpl mapper = new com.app.datadistribution.mapper.LeadMapperImpl();
+        org.springframework.test.util.ReflectionTestUtils.setField(mapper, "userMapper", mockUserMapper);
+
+        LeadSource firstSource = LeadSource.builder().name("Website - Virtual Tour").code("WEBSITE_VIRTUAL_TOUR").active(true).build();
+        firstSource.setId(UUID.fromString("ffffffff-0000-0000-0000-000000000001"));
+
+        LeadSource secondSource = LeadSource.builder().name("WEBSITE REGISTRATION").code("WEBSITE_REGISTRATION").active(true).build();
+        secondSource.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+
+        LeadSource thirdSource = LeadSource.builder().name("Google Ads").code("GOOGLE_ADS").active(true).build();
+        thirdSource.setId(UUID.fromString("22222222-0000-0000-0000-000000000003"));
+
+        Lead lead = Lead.builder()
+                .leadCode("LEAD-MAP-01")
+                .fullName("Mapped Lead")
+                .phoneNumber("9000011111")
+                // Deliberately reversed Set order, guarded by leadSourceOrder
+                .leadSources(new java.util.LinkedHashSet<>(List.of(thirdSource, secondSource, firstSource)))
+                .active(true)
+                .build();
+        lead.setId(UUID.randomUUID());
+        lead.recordLeadSourcesInOrder(List.of(firstSource, secondSource, thirdSource));
+
+        com.app.datadistribution.dto.lead.LeadResponse response = mapper.toDto(lead);
+        assertNotNull(response.getLeadSources());
+        assertEquals(3, response.getLeadSources().size());
+        assertEquals("Website - Virtual Tour", response.getLeadSources().get(0).getName());
+        assertEquals("WEBSITE REGISTRATION", response.getLeadSources().get(1).getName());
+        assertEquals("Google Ads", response.getLeadSources().get(2).getName());
+    }
 }
 

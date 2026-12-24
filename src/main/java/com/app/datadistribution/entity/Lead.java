@@ -16,9 +16,17 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -96,7 +104,14 @@ public class Lead extends BaseEntity {
         inverseJoinColumns = @JoinColumn(name = "lead_source_id")
     )
     @Builder.Default
-    private Set<LeadSource> leadSources = new HashSet<>();
+    private Set<LeadSource> leadSources = new LinkedHashSet<>();
+
+    /**
+     * Persists the chronological sequence (comma-separated UUIDs: 1st, 2nd, 3rd, ...)
+     * in which LeadSource associations were added to this lead.
+     */
+    @Column(name = "lead_source_order", columnDefinition = "TEXT")
+    private String leadSourceOrder;
 
     @Column(name = "source_details", length = 255)
     private String sourceDetails;
@@ -272,5 +287,223 @@ public class Lead extends BaseEntity {
                 .distinct()
                 .count();
         return distinctActiveSources > 1;
+    }
+
+    /**
+     * Returns active associated LeadSources in canonical chronological order
+     * (1st source first, 2nd source second, 3rd source third, ...).
+     * Falls back to sourceDetails appearance order for legacy records missing leadSourceOrder.
+     */
+    public List<LeadSource> getOrderedLeadSources() {
+        if (this.leadSources == null || this.leadSources.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, LeadSource> activeById = new LinkedHashMap<>();
+        List<LeadSource> withoutId = new ArrayList<>();
+        for (LeadSource src : this.leadSources) {
+            if (src == null || src.isDeleted()) {
+                continue;
+            }
+            if (src.getId() != null) {
+                activeById.putIfAbsent(src.getId(), src);
+            } else {
+                withoutId.add(src);
+            }
+        }
+
+        List<LeadSource> ordered = new ArrayList<>(activeById.size() + withoutId.size());
+        for (UUID id : parseLeadSourceOrder()) {
+            LeadSource matched = activeById.remove(id);
+            if (matched != null) {
+                ordered.add(matched);
+            }
+        }
+
+        if (!activeById.isEmpty()) {
+            List<LeadSource> remaining = new ArrayList<>(activeById.values());
+            if (remaining.size() > 1 && this.sourceDetails != null && !this.sourceDetails.isBlank()) {
+                String detailsLower = this.sourceDetails.toLowerCase(Locale.ROOT);
+                Map<UUID, Integer> initialIndex = new LinkedHashMap<>();
+                for (int i = 0; i < remaining.size(); i++) {
+                    initialIndex.put(remaining.get(i).getId(), i);
+                }
+                remaining.sort(Comparator
+                        .comparingInt((LeadSource s) -> earliestSourceDetailsPosition(detailsLower, s))
+                        .thenComparingInt(s -> initialIndex.getOrDefault(s.getId(), Integer.MAX_VALUE)));
+            }
+            ordered.addAll(remaining);
+        }
+
+        ordered.addAll(withoutId);
+        return ordered;
+    }
+
+    /**
+     * Backfills leadSourceOrder from currently associated sources if not yet recorded.
+     */
+    public void ensureLeadSourceOrderInitialized() {
+        if ((this.leadSourceOrder == null || this.leadSourceOrder.isBlank())
+                && this.leadSources != null && !this.leadSources.isEmpty()) {
+            writeLeadSourceOrder(getOrderedLeadSources());
+        }
+    }
+
+    /**
+     * Records initial sources in the supplied sequence when creating a lead.
+     */
+    public void recordLeadSourcesInOrder(Collection<LeadSource> sourcesToRecord) {
+        this.leadSourceOrder = null;
+        if (sourcesToRecord == null || sourcesToRecord.isEmpty()) {
+            return;
+        }
+        writeLeadSourceOrder(sourcesToRecord);
+    }
+
+    /**
+     * Appends a newly associated source to the end of leadSources and leadSourceOrder
+     * without disturbing the existing 1st -> 2nd -> 3rd sequence.
+     */
+    public void appendLeadSourceInOrder(LeadSource source) {
+        if (source == null) {
+            return;
+        }
+        if (this.leadSources == null) {
+            this.leadSources = new LinkedHashSet<>();
+        }
+        ensureLeadSourceOrderInitialized();
+
+        boolean exists = source.getId() != null
+                ? this.leadSources.stream().anyMatch(s -> s != null && Objects.equals(s.getId(), source.getId()))
+                : this.leadSources.contains(source);
+        if (!exists) {
+            this.leadSources.add(source);
+        }
+
+        if (source.getId() != null) {
+            List<UUID> order = parseLeadSourceOrder();
+            if (!order.contains(source.getId())) {
+                order.add(source.getId());
+                writeLeadSourceIds(order);
+            }
+        }
+    }
+
+    /**
+     * Updates leadSources during an edit while preserving the chronological order
+     * of previously associated sources and appending newly added sources at the end.
+     */
+    public void updateLeadSourcesPreservingOrder(Collection<LeadSource> targetSources) {
+        ensureLeadSourceOrderInitialized();
+        if (targetSources == null || targetSources.isEmpty()) {
+            this.leadSources = new LinkedHashSet<>();
+            this.leadSourceOrder = null;
+            return;
+        }
+
+        Map<UUID, LeadSource> targetById = new LinkedHashMap<>();
+        List<LeadSource> withoutId = new ArrayList<>();
+        for (LeadSource src : targetSources) {
+            if (src == null || src.isDeleted()) {
+                continue;
+            }
+            if (src.getId() != null) {
+                targetById.putIfAbsent(src.getId(), src);
+            } else {
+                withoutId.add(src);
+            }
+        }
+
+        List<UUID> updatedOrder = new ArrayList<>();
+        Set<LeadSource> orderedSet = new LinkedHashSet<>();
+
+        for (UUID existingId : parseLeadSourceOrder()) {
+            LeadSource retained = targetById.remove(existingId);
+            if (retained != null) {
+                orderedSet.add(retained);
+                updatedOrder.add(existingId);
+            }
+        }
+
+        for (LeadSource added : targetById.values()) {
+            orderedSet.add(added);
+            updatedOrder.add(added.getId());
+        }
+        orderedSet.addAll(withoutId);
+
+        this.leadSources = orderedSet;
+        writeLeadSourceIds(updatedOrder);
+    }
+
+    private List<UUID> parseLeadSourceOrder() {
+        List<UUID> ids = new ArrayList<>();
+        if (this.leadSourceOrder == null || this.leadSourceOrder.isBlank()) {
+            return ids;
+        }
+        for (String token : this.leadSourceOrder.split(",")) {
+            String trimmed = token != null ? token.trim() : "";
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                UUID id = UUID.fromString(trimmed);
+                if (!ids.contains(id)) {
+                    ids.add(id);
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Ignore malformed historical tokens safely
+            }
+        }
+        return ids;
+    }
+
+    private void writeLeadSourceOrder(Collection<LeadSource> orderedSources) {
+        List<UUID> ids = new ArrayList<>();
+        if (orderedSources != null) {
+            for (LeadSource src : orderedSources) {
+                if (src != null && src.getId() != null && !ids.contains(src.getId())) {
+                    ids.add(src.getId());
+                }
+            }
+        }
+        writeLeadSourceIds(ids);
+    }
+
+    private void writeLeadSourceIds(List<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            this.leadSourceOrder = null;
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(ids.get(i));
+        }
+        this.leadSourceOrder = sb.toString();
+    }
+
+    private static int earliestSourceDetailsPosition(String detailsLower, LeadSource source) {
+        int earliest = Integer.MAX_VALUE;
+        if (source.getName() != null && source.getName().trim().length() >= 2) {
+            int idx = detailsLower.indexOf(source.getName().trim().toLowerCase(Locale.ROOT));
+            if (idx >= 0) {
+                earliest = Math.min(earliest, idx);
+            }
+        }
+        if (source.getCode() != null && source.getCode().trim().length() >= 2) {
+            String codeLower = source.getCode().trim().toLowerCase(Locale.ROOT);
+            int idx = detailsLower.indexOf(codeLower);
+            if (idx >= 0) {
+                earliest = Math.min(earliest, idx);
+            }
+            String spaced = codeLower.replace('_', ' ');
+            int spacedIdx = detailsLower.indexOf(spaced);
+            if (spacedIdx >= 0) {
+                earliest = Math.min(earliest, spacedIdx);
+            }
+        }
+        return earliest;
     }
 }
