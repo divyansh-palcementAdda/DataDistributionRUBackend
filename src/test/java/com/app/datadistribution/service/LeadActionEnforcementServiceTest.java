@@ -614,4 +614,152 @@ public class LeadActionEnforcementServiceTest {
         assertThrows(UnauthorizedException.class, () -> followUpService.openFollowUp(todayFollowUp.getId()));
         verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
     }
+
+    @Test
+    @DisplayName("Case 23: Missed follow-up auto-resolved when scheduling ONE new future follow-up -> unlocks immediately")
+    void testCase23_MissedFollowUpResolvedByOneNewFollowUp_UnlocksImmediately() throws Exception {
+        LeadStatus continuousFollowUp = LeadStatus.builder()
+                .name("Continuous Follow Up")
+                .code("CONTINUOUS_FOLLOW_UP")
+                .isFollowUpStatus(true)
+                .active(true)
+                .build();
+        continuousFollowUp.setId(UUID.randomUUID());
+        lead.setCurrentStatus(continuousFollowUp);
+
+        LocalDateTime nowIst = LocalDateTime.now(BUSINESS_ZONE);
+        LocalDate tomorrow = LocalDate.now(BUSINESS_ZONE).plusDays(1);
+        LocalDateTime nextFollowUpTime = tomorrow.atTime(10, 30);
+
+        LeadFollowUp missedFollowUp = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(nowIst.minusDays(2))
+                .status(FollowUpStatus.MISSED)
+                .completed(false)
+                .assignedTo(counselor)
+                .build();
+        missedFollowUp.setId(UUID.randomUUID());
+
+        List<LeadFollowUp> persistedList = new ArrayList<>();
+        persistedList.add(missedFollowUp);
+
+        when(leadRepository.findByIdForUpdate(lead.getId())).thenReturn(Optional.of(lead));
+        when(leadRepository.save(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(leadFollowUpRepository.existsActiveFollowUpByLeadId(lead.getId())).thenReturn(false);
+        when(leadFollowUpRepository.findMissedFollowUpsByLeadId(lead.getId())).thenReturn(List.of(missedFollowUp));
+        when(leadFollowUpRepository.saveAll(anyIterable())).thenAnswer(inv -> inv.getArgument(0));
+        when(leadFollowUpRepository.save(any(LeadFollowUp.class))).thenAnswer(inv -> {
+            LeadFollowUp saved = inv.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(UUID.randomUUID());
+            }
+            if (saved.getCreatedAt() == null) {
+                saved.setCreatedAt(LocalDateTime.now(BUSINESS_ZONE));
+            }
+            persistedList.add(saved);
+            return saved;
+        });
+        when(leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(lead.getId())).thenReturn(persistedList);
+        when(leadMapper.toDto(any(LeadFollowUp.class))).thenAnswer(inv -> {
+            LeadFollowUp f = inv.getArgument(0);
+            return com.app.datadistribution.dto.lead.LeadFollowUpResponse.builder()
+                    .id(f.getId())
+                    .leadId(lead.getId())
+                    .followUpDate(f.getFollowUpDate())
+                    .status(f.getStatus())
+                    .completed(f.isCompleted())
+                    .build();
+        });
+
+        com.app.datadistribution.dto.lead.LeadFollowUpRequest request =
+                com.app.datadistribution.dto.lead.LeadFollowUpRequest.builder()
+                        .leadId(lead.getId())
+                        .followUpDate(nextFollowUpTime)
+                        .remarks("Scheduled follow-up after missed call")
+                        .build();
+
+        com.app.datadistribution.dto.lead.LeadFollowUpResponse response =
+                followUpService.createFollowUp(lead.getId(), request);
+
+        assertNotNull(response);
+        assertEquals(FollowUpStatus.UPCOMING, response.getStatus());
+        assertEquals(FollowUpStatus.MISSED_COMPLETED, missedFollowUp.getStatus());
+        assertTrue(missedFollowUp.isCompleted());
+        assertNotNull(response.getActionEnforcement());
+        assertFalse(response.getActionEnforcement().isRestricted());
+        assertFalse(response.getActionEnforcement().isActionRequired());
+        assertFalse(Boolean.TRUE.equals(response.getLeadActionRequired()));
+        assertEquals(nextFollowUpTime, lead.getNextFollowUpDate());
+
+        // Verify MISSED -> MISSED_COMPLETED saveAll runs before saving the new follow-up, and flush is invoked
+        org.mockito.InOrder inOrder = inOrder(leadFollowUpRepository);
+        inOrder.verify(leadFollowUpRepository).saveAll(anyIterable());
+        inOrder.verify(leadFollowUpRepository).save(any(LeadFollowUp.class));
+        inOrder.verify(leadFollowUpRepository).flush();
+
+        // Subsequent GET /api/leads/{id} enforcement evaluation also stays unlocked
+        LeadActionEnforcementDTO reloadedEnforcement = enforcementService.checkActionEnforcement(lead, counselor);
+        assertFalse(reloadedEnforcement.isRestricted());
+        assertFalse(reloadedEnforcement.isActionRequired());
+    }
+
+    @Test
+    @DisplayName("Case 24: Completed follow-up today unlocks immediately when one new follow-up is scheduled (even at same timestamp)")
+    void testCase24_CompletedTodayThenOneNewFollowUp_UnlocksImmediately() {
+        LocalDateTime completionTime = LocalDateTime.now(BUSINESS_ZONE);
+        LocalDate tomorrow = LocalDate.now(BUSINESS_ZONE).plusDays(1);
+
+        LeadFollowUp completedToday = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(completionTime.minusHours(1))
+                .status(FollowUpStatus.COMPLETED)
+                .completed(true)
+                .completedAt(completionTime)
+                .assignedTo(counselor)
+                .build();
+        completedToday.setId(UUID.randomUUID());
+
+        // 1) Before scheduling a new follow-up: still locked
+        when(leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(lead.getId()))
+                .thenReturn(List.of(completedToday));
+        LeadActionEnforcementDTO lockedEnforcement = enforcementService.checkActionEnforcement(lead, counselor);
+        assertTrue(lockedEnforcement.isRestricted());
+        assertTrue(lockedEnforcement.isActionRequired());
+
+        // 2) After scheduling one new follow-up (even with equal createdAt == completedAt): unlocked immediately
+        LeadFollowUp newlyScheduled = LeadFollowUp.builder()
+                .lead(lead)
+                .followUpDate(tomorrow.atTime(10, 30))
+                .status(FollowUpStatus.UPCOMING)
+                .completed(false)
+                .assignedTo(counselor)
+                .build();
+        newlyScheduled.setId(UUID.randomUUID());
+        newlyScheduled.setCreatedAt(completionTime);
+
+        when(leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(lead.getId()))
+                .thenReturn(List.of(newlyScheduled, completedToday));
+        LeadActionEnforcementDTO unlockedEnforcement = enforcementService.checkActionEnforcement(lead, counselor);
+        assertFalse(unlockedEnforcement.isRestricted());
+        assertFalse(unlockedEnforcement.isActionRequired());
+    }
+
+    @Test
+    @DisplayName("Case 25: Duplicate follow-up creation attempt rejected cleanly without double save")
+    void testCase25_DuplicateFollowUpSubmission_RejectedWhenActiveExists() {
+        when(leadRepository.findByIdForUpdate(lead.getId())).thenReturn(Optional.of(lead));
+        when(leadFollowUpRepository.existsActiveFollowUpByLeadId(lead.getId())).thenReturn(true);
+
+        com.app.datadistribution.dto.lead.LeadFollowUpRequest request =
+                com.app.datadistribution.dto.lead.LeadFollowUpRequest.builder()
+                        .leadId(lead.getId())
+                        .followUpDate(LocalDateTime.now(BUSINESS_ZONE).plusDays(1))
+                        .remarks("Duplicate follow-up click")
+                        .build();
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                followUpService.createFollowUp(lead.getId(), request));
+        assertTrue(ex.getMessage().contains("already active"));
+        verify(leadFollowUpRepository, never()).save(any(LeadFollowUp.class));
+    }
 }

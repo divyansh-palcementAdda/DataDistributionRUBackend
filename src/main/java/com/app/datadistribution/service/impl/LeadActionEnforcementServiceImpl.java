@@ -160,22 +160,26 @@ public class LeadActionEnforcementServiceImpl implements ILeadActionEnforcementS
 
         List<LeadFollowUp> followUps = leadFollowUpRepository.findByLeadIdOrderByFollowUpDateDesc(lead.getId());
 
-        // Check for today's follow-up completion:
-        // Find latest completed follow-up for today (whether today's pending or an upcoming follow-up completed manually today)
+        // Check for today's manual/auto follow-up completion (FollowUpStatus.COMPLETED only).
+        // MISSED_COMPLETED is an auto-resolved side-effect of already scheduling a new follow-up or changing lead status,
+        // so it must NOT keep the lead locked after the resolving action completes.
         Optional<LeadFollowUp> latestCompletedToday = followUps.stream()
-                .filter(f -> !f.isDeleted() && f.isCompleted() && f.getCompletedAt() != null
+                .filter(f -> !f.isDeleted()
+                        && f.isCompleted()
+                        && f.getStatus() == FollowUpStatus.COMPLETED
+                        && f.getCompletedAt() != null
                         && f.getCompletedAt().toLocalDate().isEqual(today))
                 .max((a, b) -> a.getCompletedAt().compareTo(b.getCompletedAt()));
 
         if (latestCompletedToday.isPresent()) {
             LocalDateTime completedAt = latestCompletedToday.get().getCompletedAt();
             // A follow-up was completed today. Completing follow-up does NOT automatically unlock the lead (Requirement 6).
-            // It only unlocks if the counselor *also* scheduled a new uncompleted follow-up created after that completion!
+            // It only unlocks if the counselor *also* scheduled a new uncompleted follow-up created at/after that completion!
             boolean hasNewFollowUpScheduledAfterCompletion = followUps.stream().anyMatch(f ->
                     !f.isDeleted() &&
                     !f.isCompleted() &&
                     f.getCreatedAt() != null &&
-                    f.getCreatedAt().isAfter(completedAt)
+                    !f.getCreatedAt().isBefore(completedAt)
             );
 
             if (hasNewFollowUpScheduledAfterCompletion) {

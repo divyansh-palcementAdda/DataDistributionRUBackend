@@ -277,7 +277,7 @@ public class LeadStatusTransitionServiceImpl implements ILeadStatusTransitionSer
         }
         List<LeadFollowUp> activeFollowUps = leadFollowUpRepository.findActiveFollowUpsByLeadId(lead.getId());
         if (activeFollowUps != null && !activeFollowUps.isEmpty()) {
-            LocalDateTime completionTime = LocalDateTime.now();
+            LocalDateTime completionTime = LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
             List<LeadFollowUp> toSave = new ArrayList<>();
             for (LeadFollowUp f : activeFollowUps) {
                 if (!f.isCompleted() && (f.getStatus() == FollowUpStatus.PENDING || f.getStatus() == FollowUpStatus.UPCOMING)) {
@@ -309,7 +309,7 @@ public class LeadStatusTransitionServiceImpl implements ILeadStatusTransitionSer
         if (missedFollowUps == null || missedFollowUps.isEmpty()) {
             return 0;
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
         List<LeadFollowUp> toSave = new ArrayList<>();
         for (LeadFollowUp f : missedFollowUps) {
             if (f.getStatus() == FollowUpStatus.MISSED && !f.isCompleted()) {

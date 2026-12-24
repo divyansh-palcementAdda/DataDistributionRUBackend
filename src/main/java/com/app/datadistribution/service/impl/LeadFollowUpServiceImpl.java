@@ -168,12 +168,14 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         lead.setNextFollowUpDate(request.getFollowUpDate());
         leadRepository.save(lead);
 
+        // Auto-resolve all eligible existing MISSED follow-ups for this lead to MISSED_COMPLETED before saving the new follow-up
+        // so completion timestamps precede the newly created follow-up's audit timestamp within the same transaction.
+        resolveMissedFollowUpsForLead(lead.getId(), currentUser, "NEW_FOLLOWUP_SCHEDULED");
+
         LeadFollowUp saved = leadFollowUpRepository.save(followUp);
+        leadFollowUpRepository.flush();
         log.info("Follow-up {} scheduled for lead {} on {} by user {}",
                 saved.getId(), lead.getLeadCode(), saved.getFollowUpDate(), currentUser.getUsername());
-
-        // Auto-resolve all eligible existing MISSED follow-ups for this lead to MISSED_COMPLETED
-        resolveMissedFollowUpsForLead(lead.getId(), currentUser, "NEW_FOLLOWUP_SCHEDULED");
 
         // Publish event for transaction-safe email notification after commit
         if (eventPublisher != null) {
@@ -280,6 +282,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         followUp.setRemarks(updatedRemarks);
 
         LeadFollowUp saved = leadFollowUpRepository.save(followUp);
+        leadFollowUpRepository.flush();
 
         if (lead != null) {
             LocalDateTime nextActiveDate = leadFollowUpRepository.findEarliestActiveFollowUpDateByLeadId(lead.getId());
@@ -341,7 +344,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         }
 
         LocalDateTime scheduledDate = followUp.getFollowUpDate();
-        LocalDateTime completedAt = LocalDateTime.now();
+        LocalDateTime completedAt = LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
 
         followUp.setCompleted(true);
         followUp.setCompletedAt(completedAt);
@@ -354,6 +357,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         followUp.setRemarks(updatedRemarks);
 
         LeadFollowUp saved = leadFollowUpRepository.save(followUp);
+        leadFollowUpRepository.flush();
 
         // Sync lead next follow up date and remarks
         if (lead != null) {
@@ -426,7 +430,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         }
 
         LocalDateTime scheduledDate = followUp.getFollowUpDate();
-        LocalDateTime cancelledAt = LocalDateTime.now();
+        LocalDateTime cancelledAt = LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
 
         followUp.setStatus(FollowUpStatus.CANCELLED);
         followUp.setCancelledAt(cancelledAt);
@@ -439,6 +443,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         followUp.setRemarks(updatedRemarks);
 
         LeadFollowUp saved = leadFollowUpRepository.save(followUp);
+        leadFollowUpRepository.flush();
 
         // Sync lead next follow up date
         if (lead != null) {
@@ -731,7 +736,7 @@ public class LeadFollowUpServiceImpl implements ILeadFollowUpService {
         if (missedFollowUps == null || missedFollowUps.isEmpty()) {
             return 0;
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
         List<LeadFollowUp> toSave = new java.util.ArrayList<>();
         for (LeadFollowUp f : missedFollowUps) {
             if (f.getStatus() == FollowUpStatus.MISSED && !f.isCompleted()) {
