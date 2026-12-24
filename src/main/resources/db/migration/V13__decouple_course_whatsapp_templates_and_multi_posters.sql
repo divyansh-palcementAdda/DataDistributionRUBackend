@@ -25,6 +25,9 @@ WHERE course_id IS NULL
   AND (scope_key IS NULL OR scope_key = '');
 
 ALTER TABLE course_whatsapp_messages
+    ADD INDEX idx_cwm_course_id (course_id);
+
+ALTER TABLE course_whatsapp_messages
     DROP INDEX uk_cwm_course_message_type,
     ADD UNIQUE KEY uk_cwm_scope_message_type (scope_key, message_type),
     ADD INDEX idx_cwm_scope_type_enabled (template_scope, message_type, enabled, is_deleted);

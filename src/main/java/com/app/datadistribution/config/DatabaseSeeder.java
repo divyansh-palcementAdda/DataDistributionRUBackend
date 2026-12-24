@@ -108,6 +108,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		seedPrograms();
 		backfillLeadPrograms();
 		backfillLeadCourseTypes();
+		migrateCourseWhatsAppGlobalTemplatesSchema();
 		cleanupActiveFollowUpsForRegisteredLeads();
 		seedDashboardCards();
 		seedCrmSettings();
@@ -1074,6 +1075,121 @@ public class DatabaseSeeder implements CommandLineRunner {
 			log.info("Cleaned up orphaned active follow-ups for registered leads successfully.");
 		} catch (Exception e) {
 			log.warn("Non-destructive active follow-up cleanup for registered leads skipped or completed: {}", e.getMessage());
+		}
+	}
+
+	/**
+	 * Ensures live MySQL databases upgraded via Hibernate ddl-auto=update allow NULL
+	 * course_id for GLOBAL templates, backfill scope metadata, and replace the legacy
+	 * (course_id, message_type) unique constraint with (scope_key, message_type).
+	 */
+	void migrateCourseWhatsAppGlobalTemplatesSchema() {
+		if (entityManager == null) {
+			return;
+		}
+		try {
+			jakarta.persistence.Query columnQuery = entityManager.createNativeQuery(
+				"SELECT COLUMN_TYPE, IS_NULLABLE " +
+				"FROM INFORMATION_SCHEMA.COLUMNS " +
+				"WHERE TABLE_SCHEMA = DATABASE() " +
+				"  AND TABLE_NAME = 'course_whatsapp_messages' " +
+				"  AND COLUMN_NAME = 'course_id'"
+			);
+			if (columnQuery == null) {
+				return;
+			}
+			List<?> columnRows = columnQuery.getResultList();
+			if (columnRows == null || columnRows.isEmpty()) {
+				return;
+			}
+
+			Object firstRow = columnRows.get(0);
+			String columnType = "BINARY(16)";
+			String isNullable = "YES";
+			if (firstRow instanceof Object[] cols && cols.length >= 2) {
+				if (cols[0] != null && !cols[0].toString().isBlank()) {
+					columnType = cols[0].toString().trim();
+				}
+				if (cols[1] != null) {
+					isNullable = cols[1].toString().trim();
+				}
+			}
+
+			if ("NO".equalsIgnoreCase(isNullable)) {
+				executeNativeUpdateIfNonNull(
+					"ALTER TABLE course_whatsapp_messages MODIFY COLUMN course_id " + columnType + " NULL"
+				);
+				log.info("Altered course_whatsapp_messages.course_id to NULL ({}) for global WhatsApp templates.", columnType);
+			}
+
+			executeNativeUpdateIfNonNull(
+				"UPDATE course_whatsapp_messages " +
+				"SET template_scope = 'COURSE', " +
+				"    scope_key = CASE " +
+				"        WHEN CHAR_LENGTH(course_id) = 16 THEN LOWER(INSERT(INSERT(INSERT(INSERT(HEX(course_id), 9, 0, '-'), 14, 0, '-'), 19, 0, '-'), 24, 0, '-')) " +
+				"        ELSE LOWER(CAST(course_id AS CHAR(64))) " +
+				"    END " +
+				"WHERE course_id IS NOT NULL " +
+				"  AND (scope_key IS NULL OR scope_key = '' OR template_scope IS NULL OR template_scope = '')"
+			);
+			executeNativeUpdateIfNonNull(
+				"UPDATE course_whatsapp_messages " +
+				"SET template_scope = 'GLOBAL', scope_key = 'GLOBAL' " +
+				"WHERE course_id IS NULL " +
+				"  AND (scope_key IS NULL OR scope_key = '' OR template_scope IS NULL OR template_scope = '')"
+			);
+
+			jakarta.persistence.Query indexQuery = entityManager.createNativeQuery(
+				"SELECT DISTINCT INDEX_NAME " +
+				"FROM INFORMATION_SCHEMA.STATISTICS " +
+				"WHERE TABLE_SCHEMA = DATABASE() " +
+				"  AND TABLE_NAME = 'course_whatsapp_messages'"
+			);
+			Set<String> existingIndexes = new HashSet<>();
+			if (indexQuery != null) {
+				List<?> indexRows = indexQuery.getResultList();
+				if (indexRows != null) {
+					for (Object idx : indexRows) {
+						if (idx != null) {
+							existingIndexes.add(idx.toString().toLowerCase(java.util.Locale.ROOT));
+						}
+					}
+				}
+			}
+
+			if (existingIndexes.contains("uk_cwm_course_message_type")) {
+				// MySQL uses the legacy unique composite index as the FK backing index for course_id;
+				// create a standalone non-unique index on course_id before dropping the legacy unique key.
+				if (!existingIndexes.contains("idx_cwm_course_id")) {
+					executeNativeUpdateIfNonNull(
+						"ALTER TABLE course_whatsapp_messages ADD INDEX idx_cwm_course_id (course_id)"
+					);
+				}
+				executeNativeUpdateIfNonNull(
+					"ALTER TABLE course_whatsapp_messages DROP INDEX uk_cwm_course_message_type"
+				);
+				log.info("Dropped legacy unique index uk_cwm_course_message_type on course_whatsapp_messages.");
+			}
+			if (!existingIndexes.contains("uk_cwm_scope_message_type")) {
+				executeNativeUpdateIfNonNull(
+					"ALTER TABLE course_whatsapp_messages ADD UNIQUE KEY uk_cwm_scope_message_type (scope_key, message_type)"
+				);
+				log.info("Created unique index uk_cwm_scope_message_type on course_whatsapp_messages.");
+			}
+			if (!existingIndexes.contains("idx_cwm_scope_type_enabled")) {
+				executeNativeUpdateIfNonNull(
+					"ALTER TABLE course_whatsapp_messages ADD INDEX idx_cwm_scope_type_enabled (template_scope, message_type, enabled)"
+				);
+			}
+		} catch (Exception e) {
+			log.warn("Non-destructive course_whatsapp_messages global-template migration skipped or completed: {}", e.getMessage());
+		}
+	}
+
+	private void executeNativeUpdateIfNonNull(String sql) {
+		jakarta.persistence.Query query = entityManager.createNativeQuery(sql);
+		if (query != null) {
+			query.executeUpdate();
 		}
 	}
 

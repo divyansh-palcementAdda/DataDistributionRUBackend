@@ -347,4 +347,82 @@ class DatabaseSeederTest {
         assertEquals("existing_custom_password_hash", adminAfterSeed.getPassword(),
                 "Existing user password must not be overwritten by seeder");
     }
+
+    @Test
+    void testMigrateCourseWhatsAppGlobalTemplatesSchema_AltersNotNullCourseIdAndSwapsLegacyIndex() {
+        jakarta.persistence.Query columnQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+        jakarta.persistence.Query indexQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+        jakarta.persistence.Query updateQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+
+        org.mockito.Mockito.when(columnQuery.getResultList())
+                .thenReturn(java.util.Collections.singletonList(new Object[] { "binary(16)", "NO" }));
+        org.mockito.Mockito.when(indexQuery.getResultList())
+                .thenReturn(List.of("PRIMARY", "uk_cwm_course_message_type"));
+        org.mockito.Mockito.when(updateQuery.executeUpdate()).thenReturn(1);
+
+        List<String> executedUpdates = new ArrayList<>();
+        org.mockito.Mockito.when(entityManager.createNativeQuery(anyString())).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0, String.class);
+            if (sql.contains("INFORMATION_SCHEMA.COLUMNS")) {
+                return columnQuery;
+            }
+            if (sql.contains("INFORMATION_SCHEMA.STATISTICS")) {
+                return indexQuery;
+            }
+            executedUpdates.add(sql);
+            return updateQuery;
+        });
+
+        seeder.migrateCourseWhatsAppGlobalTemplatesSchema();
+
+        assertTrue(executedUpdates.stream().anyMatch(sql ->
+                sql.contains("ALTER TABLE course_whatsapp_messages MODIFY COLUMN course_id binary(16) NULL")));
+        assertTrue(executedUpdates.stream().anyMatch(sql ->
+                sql.contains("SET template_scope = 'COURSE'")));
+        assertTrue(executedUpdates.stream().anyMatch(sql ->
+                sql.contains("SET template_scope = 'GLOBAL', scope_key = 'GLOBAL'")));
+        int courseIdIdxPos = -1;
+        int dropLegacyPos = -1;
+        for (int i = 0; i < executedUpdates.size(); i++) {
+            if (executedUpdates.get(i).contains("ADD INDEX idx_cwm_course_id (course_id)")) {
+                courseIdIdxPos = i;
+            }
+            if (executedUpdates.get(i).contains("DROP INDEX uk_cwm_course_message_type")) {
+                dropLegacyPos = i;
+            }
+        }
+        assertTrue(courseIdIdxPos >= 0 && dropLegacyPos > courseIdIdxPos,
+                "idx_cwm_course_id must be created before dropping uk_cwm_course_message_type");
+        assertTrue(executedUpdates.stream().anyMatch(sql ->
+                sql.contains("ADD UNIQUE KEY uk_cwm_scope_message_type (scope_key, message_type)")));
+    }
+
+    @Test
+    void testMigrateCourseWhatsAppGlobalTemplatesSchema_SkipsAlterWhenAlreadyMigrated() {
+        jakarta.persistence.Query columnQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+        jakarta.persistence.Query indexQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+        jakarta.persistence.Query updateQuery = org.mockito.Mockito.mock(jakarta.persistence.Query.class);
+
+        org.mockito.Mockito.when(columnQuery.getResultList())
+                .thenReturn(java.util.Collections.singletonList(new Object[] { "binary(16)", "YES" }));
+        org.mockito.Mockito.when(indexQuery.getResultList())
+                .thenReturn(List.of("PRIMARY", "idx_cwm_course_id", "uk_cwm_scope_message_type", "idx_cwm_scope_type_enabled"));
+
+        List<String> executedUpdates = new ArrayList<>();
+        org.mockito.Mockito.when(entityManager.createNativeQuery(anyString())).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0, String.class);
+            if (sql.contains("INFORMATION_SCHEMA.COLUMNS")) {
+                return columnQuery;
+            }
+            if (sql.contains("INFORMATION_SCHEMA.STATISTICS")) {
+                return indexQuery;
+            }
+            executedUpdates.add(sql);
+            return updateQuery;
+        });
+
+        seeder.migrateCourseWhatsAppGlobalTemplatesSchema();
+
+        assertFalse(executedUpdates.stream().anyMatch(sql -> sql.startsWith("ALTER TABLE")));
+    }
 }
