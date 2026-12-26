@@ -840,4 +840,61 @@ class LeadAllocationRulesEngineTest {
         assertEquals(AllocationFailureReason.ALL_DEPARTMENT_USERS_SKIPPED, r3.getFailureReason());
         assertEquals(2, r3.getAttemptLog().getSkippedUsersCount());
     }
+
+    @Test
+    @DisplayName("Multi-select condition matching: OR within each condition category, AND across categories, Program & Specialization matching")
+    void testMultiSelectConditionMatchingAndWildcards() {
+        Program somProg = Program.builder().name("SOM").code("SOM").status(Status.ACTIVE).build();
+        somProg.setId(UUID.randomUUID());
+        Program soetProg = Program.builder().name("SOET").code("SOET").status(Status.ACTIVE).build();
+        soetProg.setId(UUID.randomUUID());
+        courseXyz.setPrograms(new HashSet<>(Set.of(somProg)));
+
+        Board finBoard = Board.builder().name("Finance").code("FIN").active(true).build();
+        finBoard.setId(UUID.randomUUID());
+        Board mktBoard = Board.builder().name("Marketing").code("MKT").active(true).build();
+        mktBoard.setId(UUID.randomUUID());
+
+        LeadAllocationRule multiRule = LeadAllocationRule.builder()
+                .ruleName("Multi-Select Academic & Source Rule")
+                .enabled(true)
+                .priority(1)
+                .targetType(AllocationTargetType.USER)
+                .targetUser(userX)
+                .programs(new LinkedHashSet<>(List.of(somProg, soetProg)))
+                .courses(new LinkedHashSet<>(List.of(courseXyz, courseAbc)))
+                .leadSources(new LinkedHashSet<>(List.of(metaSource, webSource)))
+                .boards(new LinkedHashSet<>(List.of(finBoard, mktBoard)))
+                .streams(new LinkedHashSet<>(List.of(scienceStream)))
+                .grades(new LinkedHashSet<>(List.of(grade12)))
+                .courseTypes(new LinkedHashSet<>(List.of(ugType)))
+                .build();
+
+        when(ruleRepository.findByEnabledTrueAndIsDeletedFalseOrderByPriorityAscCreatedAtAscIdAsc())
+                .thenReturn(List.of(multiRule));
+
+        // Matches OR in Program (via course->program), Course, LeadSource (webSource), Board (mktBoard), Stream, Grade, CourseType
+        Lead matchingLead = buildLead(courseXyz, webSource, grade12, ugType, scienceStream);
+        matchingLead.setBoard(mktBoard);
+        AllocationEvaluationResult resMatch = engine.evaluateAndAllocate(matchingLead, systemUser, "WEBSITE");
+        assertTrue(resMatch.isAllocated());
+        assertEquals(userX.getId(), matchingLead.getAssignedTo().getId());
+        assertEquals(mktBoard.getId(), resMatch.getAttemptLog().getBoardId());
+
+        // Fails AND condition when Specialization/Board does not match
+        Board otherBoard = Board.builder().name("HR").code("HR").active(true).build();
+        otherBoard.setId(UUID.randomUUID());
+        Lead wrongBoardLead = buildLead(courseXyz, webSource, grade12, ugType, scienceStream);
+        wrongBoardLead.setBoard(otherBoard);
+        AllocationEvaluationResult resMismatch = engine.evaluateAndAllocate(wrongBoardLead, systemUser, "WEBSITE");
+        assertFalse(resMismatch.isAllocated());
+        assertEquals(AllocationAttemptStatus.NO_MATCHING_RULE, resMismatch.getStatus());
+
+        // Fails AND condition when LeadSource does not match any of rule's LeadSources
+        Lead wrongSourceLead = buildLead(courseXyz, gadsSource, grade12, ugType, scienceStream);
+        wrongSourceLead.setBoard(finBoard);
+        AllocationEvaluationResult resWrongSource = engine.evaluateAndAllocate(wrongSourceLead, systemUser, "GOOGLE_ADS");
+        assertFalse(resWrongSource.isAllocated());
+        assertEquals(AllocationAttemptStatus.NO_MATCHING_RULE, resWrongSource.getStatus());
+    }
 }

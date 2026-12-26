@@ -2,6 +2,7 @@ package com.app.datadistribution.controller;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.format.annotation.DateTimeFormat;
@@ -25,6 +26,7 @@ import com.app.datadistribution.common.ApiResponse;
 import com.app.datadistribution.common.PageResponseDTO;
 import com.app.datadistribution.dto.allocation.AllocationAttemptLogResponse;
 import com.app.datadistribution.dto.allocation.AllocationEngineConfigResponse;
+import com.app.datadistribution.dto.allocation.AllocationRuleFilterOptionsResponse;
 import com.app.datadistribution.dto.allocation.AllocationRuleRequest;
 import com.app.datadistribution.dto.allocation.AllocationRuleResponse;
 import com.app.datadistribution.dto.allocation.UpdateAllocationEngineConfigRequest;
@@ -59,15 +61,31 @@ public class LeadAllocationRuleController {
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(required = false) AllocationTargetType targetType,
             @RequestParam(required = false) UUID courseId,
+            @RequestParam(required = false) UUID programId,
             @RequestParam(required = false) UUID leadSourceId,
             @RequestParam(required = false) UUID gradeId,
             @RequestParam(required = false) UUID courseTypeId,
+            @RequestParam(required = false) UUID boardId,
             @RequestParam(required = false) UUID streamId) {
 
         PageResponseDTO<AllocationRuleResponse> result = allocationRuleService.getRules(
                 page, size, sortBy, sortDir, search, enabled, targetType,
-                courseId, leadSourceId, gradeId, courseTypeId, streamId);
+                courseId, programId, leadSourceId, gradeId, courseTypeId, boardId, streamId);
         return ResponseEntity.ok(ApiResponse.success("Allocation rules retrieved successfully", result, HttpStatus.OK.value()));
+    }
+
+    @GetMapping("/filter-options")
+    @PreAuthorize("hasAuthority('LEAD_ALLOCATION_RULE_VIEW') or hasAuthority('LEAD_ALLOCATION_RULE_CREATE') or hasAuthority('LEAD_ALLOCATION_RULE_UPDATE')")
+    @Operation(summary = "Retrieve synchronized master options for rule conditions based on canonical Program, Course, and Course Type relationships")
+    public ResponseEntity<ApiResponse<AllocationRuleFilterOptionsResponse>> getSynchronizedFilterOptions(
+            @RequestParam(required = false) List<UUID> programIds,
+            @RequestParam(required = false) List<UUID> courseIds,
+            @RequestParam(required = false) List<UUID> courseTypeIds,
+            @RequestParam(required = false) List<UUID> boardIds,
+            @RequestParam(required = false) List<UUID> streamIds) {
+        AllocationRuleFilterOptionsResponse options = allocationRuleService.getSynchronizedFilterOptions(
+                programIds, courseIds, courseTypeIds, boardIds, streamIds);
+        return ResponseEntity.ok(ApiResponse.success("Synchronized rule filter options retrieved successfully", options, HttpStatus.OK.value()));
     }
 
     @GetMapping("/{id}")

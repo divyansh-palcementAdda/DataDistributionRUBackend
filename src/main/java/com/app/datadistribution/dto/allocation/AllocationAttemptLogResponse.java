@@ -27,6 +27,10 @@ public class AllocationAttemptLogResponse {
     private String leadSourceName;
     private UUID courseId;
     private String courseName;
+    private UUID programId;
+    private String programName;
+    private UUID boardId;
+    private String boardName;
     private UUID gradeId;
     private String gradeName;
     private UUID courseTypeId;

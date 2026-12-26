@@ -42,14 +42,52 @@ public class AllocationRuleResponse {
 
     private UUID courseId;
     private String courseName;
+    @Builder.Default
+    private List<UUID> courseIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> courses = new ArrayList<>();
+
+    private UUID programId;
+    private String programName;
+    @Builder.Default
+    private List<UUID> programIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> programs = new ArrayList<>();
+
     private UUID leadSourceId;
     private String leadSourceName;
+    @Builder.Default
+    private List<UUID> leadSourceIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> leadSources = new ArrayList<>();
+
     private UUID gradeId;
     private String gradeName;
+    @Builder.Default
+    private List<UUID> gradeIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> grades = new ArrayList<>();
+
     private UUID courseTypeId;
     private String courseTypeName;
+    @Builder.Default
+    private List<UUID> courseTypeIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> courseTypes = new ArrayList<>();
+
+    private UUID boardId;
+    private String boardName;
+    @Builder.Default
+    private List<UUID> boardIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> boards = new ArrayList<>();
+
     private UUID streamId;
     private String streamName;
+    @Builder.Default
+    private List<UUID> streamIds = new ArrayList<>();
+    @Builder.Default
+    private List<ConditionOptionSummary> streams = new ArrayList<>();
 
     private LocalDateTime createdAt;
     private String createdBy;
@@ -72,6 +110,16 @@ public class AllocationRuleResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class TargetDepartmentSummary {
+        private UUID id;
+        private String name;
+        private String code;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ConditionOptionSummary {
         private UUID id;
         private String name;
         private String code;

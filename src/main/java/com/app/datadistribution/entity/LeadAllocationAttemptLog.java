@@ -58,6 +58,18 @@ public class LeadAllocationAttemptLog extends BaseEntity {
     @Column(name = "course_name", length = 200)
     private String courseName;
 
+    @Column(name = "program_id")
+    private UUID programId;
+
+    @Column(name = "program_name", length = 200)
+    private String programName;
+
+    @Column(name = "board_id")
+    private UUID boardId;
+
+    @Column(name = "board_name", length = 150)
+    private String boardName;
+
     @Column(name = "grade_id")
     private UUID gradeId;
 

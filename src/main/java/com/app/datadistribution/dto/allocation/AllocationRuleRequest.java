@@ -49,33 +49,63 @@ public class AllocationRuleRequest {
     private List<UUID> targetDepartmentIds;
 
     private UUID courseId;
+    private List<UUID> courseIds;
+    private List<UUID> programIds;
     private UUID leadSourceId;
+    private List<UUID> leadSourceIds;
     private UUID gradeId;
+    private List<UUID> gradeIds;
     private UUID courseTypeId;
+    private List<UUID> courseTypeIds;
+    private List<UUID> boardIds;
     private UUID streamId;
+    private List<UUID> streamIds;
 
     public List<UUID> resolveEffectiveTargetUserIds() {
-        Set<UUID> merged = new LinkedHashSet<>();
-        if (targetUserIds != null) {
-            for (UUID id : targetUserIds) {
-                if (id != null) merged.add(id);
-            }
-        }
-        if (targetUserId != null) {
-            merged.add(targetUserId);
-        }
-        return new ArrayList<>(merged);
+        return mergeIds(targetUserIds, targetUserId);
     }
 
     public List<UUID> resolveEffectiveTargetDepartmentIds() {
+        return mergeIds(targetDepartmentIds, targetDepartmentId);
+    }
+
+    public List<UUID> resolveEffectiveProgramIds() {
+        return mergeIds(programIds, null);
+    }
+
+    public List<UUID> resolveEffectiveCourseIds() {
+        return mergeIds(courseIds, courseId);
+    }
+
+    public List<UUID> resolveEffectiveCourseTypeIds() {
+        return mergeIds(courseTypeIds, courseTypeId);
+    }
+
+    public List<UUID> resolveEffectiveBoardIds() {
+        return mergeIds(boardIds, null);
+    }
+
+    public List<UUID> resolveEffectiveStreamIds() {
+        return mergeIds(streamIds, streamId);
+    }
+
+    public List<UUID> resolveEffectiveGradeIds() {
+        return mergeIds(gradeIds, gradeId);
+    }
+
+    public List<UUID> resolveEffectiveLeadSourceIds() {
+        return mergeIds(leadSourceIds, leadSourceId);
+    }
+
+    private static List<UUID> mergeIds(List<UUID> ids, UUID singleId) {
         Set<UUID> merged = new LinkedHashSet<>();
-        if (targetDepartmentIds != null) {
-            for (UUID id : targetDepartmentIds) {
+        if (ids != null) {
+            for (UUID id : ids) {
                 if (id != null) merged.add(id);
             }
         }
-        if (targetDepartmentId != null) {
-            merged.add(targetDepartmentId);
+        if (singleId != null) {
+            merged.add(singleId);
         }
         return new ArrayList<>(merged);
     }

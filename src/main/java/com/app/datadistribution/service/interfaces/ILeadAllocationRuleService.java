@@ -1,11 +1,13 @@
 package com.app.datadistribution.service.interfaces;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import com.app.datadistribution.common.PageResponseDTO;
 import com.app.datadistribution.dto.allocation.AllocationAttemptLogResponse;
 import com.app.datadistribution.dto.allocation.AllocationEngineConfigResponse;
+import com.app.datadistribution.dto.allocation.AllocationRuleFilterOptionsResponse;
 import com.app.datadistribution.dto.allocation.AllocationRuleRequest;
 import com.app.datadistribution.dto.allocation.AllocationRuleResponse;
 import com.app.datadistribution.dto.allocation.UpdateAllocationEngineConfigRequest;
@@ -16,7 +18,7 @@ import com.app.datadistribution.exception.BadRequestException;
 
 public interface ILeadAllocationRuleService {
 
-    PageResponseDTO<AllocationRuleResponse> getRules(
+    default PageResponseDTO<AllocationRuleResponse> getRules(
             int page,
             int size,
             String sortBy,
@@ -28,7 +30,33 @@ public interface ILeadAllocationRuleService {
             UUID leadSourceId,
             UUID gradeId,
             UUID courseTypeId,
+            UUID streamId) {
+        return getRules(page, size, sortBy, sortDir, search, enabled, targetType,
+                courseId, null, leadSourceId, gradeId, courseTypeId, null, streamId);
+    }
+
+    PageResponseDTO<AllocationRuleResponse> getRules(
+            int page,
+            int size,
+            String sortBy,
+            String sortDir,
+            String search,
+            Boolean enabled,
+            AllocationTargetType targetType,
+            UUID courseId,
+            UUID programId,
+            UUID leadSourceId,
+            UUID gradeId,
+            UUID courseTypeId,
+            UUID boardId,
             UUID streamId);
+
+    AllocationRuleFilterOptionsResponse getSynchronizedFilterOptions(
+            List<UUID> programIds,
+            List<UUID> courseIds,
+            List<UUID> courseTypeIds,
+            List<UUID> boardIds,
+            List<UUID> streamIds);
 
     AllocationRuleResponse getRuleById(UUID id);
 

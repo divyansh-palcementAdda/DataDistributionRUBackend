@@ -109,6 +109,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		backfillLeadPrograms();
 		backfillLeadCourseTypes();
 		migrateCourseWhatsAppGlobalTemplatesSchema();
+		backfillMultiConditionAllocationRules();
 		cleanupActiveFollowUpsForRegisteredLeads();
 		seedDashboardCards();
 		seedCrmSettings();
@@ -1190,6 +1191,40 @@ public class DatabaseSeeder implements CommandLineRunner {
 		jakarta.persistence.Query query = entityManager.createNativeQuery(sql);
 		if (query != null) {
 			query.executeUpdate();
+		}
+	}
+
+	/**
+	 * Backfills legacy single-value condition columns on lead_allocation_rules into
+	 * the new multi-select join tables idempotently on live MySQL startup.
+	 */
+	void backfillMultiConditionAllocationRules() {
+		if (entityManager == null) {
+			return;
+		}
+		try {
+			executeNativeUpdateIfNonNull(
+				"INSERT IGNORE INTO lead_allocation_rule_courses (rule_id, course_id) " +
+				"SELECT id, course_id FROM lead_allocation_rules WHERE course_id IS NOT NULL"
+			);
+			executeNativeUpdateIfNonNull(
+				"INSERT IGNORE INTO lead_allocation_rule_sources (rule_id, lead_source_id) " +
+				"SELECT id, lead_source_id FROM lead_allocation_rules WHERE lead_source_id IS NOT NULL"
+			);
+			executeNativeUpdateIfNonNull(
+				"INSERT IGNORE INTO lead_allocation_rule_grades (rule_id, grade_id) " +
+				"SELECT id, grade_id FROM lead_allocation_rules WHERE grade_id IS NOT NULL"
+			);
+			executeNativeUpdateIfNonNull(
+				"INSERT IGNORE INTO lead_allocation_rule_course_types (rule_id, course_type_id) " +
+				"SELECT id, course_type_id FROM lead_allocation_rules WHERE course_type_id IS NOT NULL"
+			);
+			executeNativeUpdateIfNonNull(
+				"INSERT IGNORE INTO lead_allocation_rule_streams (rule_id, stream_id) " +
+				"SELECT id, stream_id FROM lead_allocation_rules WHERE stream_id IS NOT NULL"
+			);
+		} catch (Exception e) {
+			log.warn("Non-destructive multi-condition allocation rule backfill skipped or completed: {}", e.getMessage());
 		}
 	}
 

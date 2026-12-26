@@ -27,9 +27,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.app.datadistribution.dto.allocation.AllocationEvaluationResult;
 import com.app.datadistribution.dto.allocation.ConsideredUserDecisionDTO;
+import com.app.datadistribution.entity.Board;
 import com.app.datadistribution.entity.Course;
+import com.app.datadistribution.entity.CourseType;
 import com.app.datadistribution.entity.CrmSetting;
 import com.app.datadistribution.entity.Department;
+import com.app.datadistribution.entity.Grade;
 import com.app.datadistribution.entity.Lead;
 import com.app.datadistribution.entity.LeadAllocationAttemptLog;
 import com.app.datadistribution.entity.LeadAllocationRoundRobinState;
@@ -37,7 +40,9 @@ import com.app.datadistribution.entity.LeadAllocationRule;
 import com.app.datadistribution.entity.LeadAssignmentHistory;
 import com.app.datadistribution.entity.LeadSource;
 import com.app.datadistribution.entity.LeadStatus;
+import com.app.datadistribution.entity.Program;
 import com.app.datadistribution.entity.Role;
+import com.app.datadistribution.entity.Stream;
 import com.app.datadistribution.entity.User;
 import com.app.datadistribution.enums.AllocationAttemptStatus;
 import com.app.datadistribution.enums.AllocationFailureReason;
@@ -1036,6 +1041,8 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
             }
         }
 
+        Set<UUID> leadProgramIds = resolveLeadProgramIds(lead);
+
         Set<UUID> leadSourceIds = new HashSet<>();
         if (lead.getLeadSources() != null) {
             for (LeadSource src : lead.getLeadSources()) {
@@ -1046,10 +1053,8 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
         }
 
         UUID leadGradeId = lead.getGrade() != null ? lead.getGrade().getId() : null;
-        UUID leadCourseTypeId = lead.getCourseType() != null
-                ? lead.getCourseType().getId()
-                : (lead.getCourse() != null && lead.getCourse().getCourseType() != null
-                        ? lead.getCourse().getCourseType().getId() : null);
+        Set<UUID> leadCourseTypeIds = resolveLeadCourseTypeIds(lead);
+        UUID leadBoardId = lead.getBoard() != null ? lead.getBoard().getId() : null;
         UUID leadStreamId = lead.getStream() != null ? lead.getStream().getId() : null;
 
         List<LeadAllocationRule> matched = new ArrayList<>();
@@ -1057,24 +1062,124 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
             if (rule == null || rule.isDeleted() || !rule.isEnabled()) {
                 continue;
             }
-            if (rule.getCourse() != null && !leadCourseIds.contains(rule.getCourse().getId())) {
+            if (!matchesAny(rule.resolveEffectivePrograms(), Program::getId, leadProgramIds)) {
                 continue;
             }
-            if (rule.getLeadSource() != null && !leadSourceIds.contains(rule.getLeadSource().getId())) {
+            if (!matchesAny(rule.resolveEffectiveCourses(), Course::getId, leadCourseIds)) {
                 continue;
             }
-            if (rule.getGrade() != null && !Objects.equals(rule.getGrade().getId(), leadGradeId)) {
+            if (!matchesAny(rule.resolveEffectiveLeadSources(), LeadSource::getId, leadSourceIds)) {
                 continue;
             }
-            if (rule.getCourseType() != null && !Objects.equals(rule.getCourseType().getId(), leadCourseTypeId)) {
+            if (!matchesSingleOrEmpty(rule.resolveEffectiveGrades(), Grade::getId, leadGradeId)) {
                 continue;
             }
-            if (rule.getStream() != null && !Objects.equals(rule.getStream().getId(), leadStreamId)) {
+            if (!matchesAny(rule.resolveEffectiveCourseTypes(), CourseType::getId, leadCourseTypeIds)) {
+                continue;
+            }
+            if (!matchesSingleOrEmpty(rule.resolveEffectiveBoards(), Board::getId, leadBoardId)) {
+                continue;
+            }
+            if (!matchesSingleOrEmpty(rule.resolveEffectiveStreams(), Stream::getId, leadStreamId)) {
                 continue;
             }
             matched.add(rule);
         }
         return matched;
+    }
+
+    private <T> boolean matchesAny(
+            Set<T> ruleConditions,
+            java.util.function.Function<T, UUID> idFn,
+            Set<UUID> leadIds) {
+        if (ruleConditions == null || ruleConditions.isEmpty()) {
+            return true; // Wildcard
+        }
+        if (leadIds == null || leadIds.isEmpty()) {
+            return false;
+        }
+        for (T cond : ruleConditions) {
+            UUID condId = cond != null ? idFn.apply(cond) : null;
+            if (condId != null && leadIds.contains(condId)) {
+                return true; // OR within the same condition category
+            }
+        }
+        return false;
+    }
+
+    private <T> boolean matchesSingleOrEmpty(
+            Set<T> ruleConditions,
+            java.util.function.Function<T, UUID> idFn,
+            UUID leadId) {
+        if (ruleConditions == null || ruleConditions.isEmpty()) {
+            return true; // Wildcard
+        }
+        if (leadId == null) {
+            return false;
+        }
+        for (T cond : ruleConditions) {
+            UUID condId = cond != null ? idFn.apply(cond) : null;
+            if (leadId.equals(condId)) {
+                return true; // OR within the same condition category
+            }
+        }
+        return false;
+    }
+
+    private Set<UUID> resolveLeadProgramIds(Lead lead) {
+        Set<UUID> ids = new HashSet<>();
+        if (lead.getProgram() != null && lead.getProgram().getId() != null) {
+            ids.add(lead.getProgram().getId());
+        }
+        if (lead.getPrograms() != null) {
+            for (Program p : lead.getPrograms()) {
+                if (p != null && p.getId() != null) {
+                    ids.add(p.getId());
+                }
+            }
+        }
+        // Derive from course -> programs when explicit lead program fields are absent
+        if (ids.isEmpty()) {
+            if (lead.getCourse() != null && lead.getCourse().getPrograms() != null) {
+                for (Program p : lead.getCourse().getPrograms()) {
+                    if (p != null && p.getId() != null) {
+                        ids.add(p.getId());
+                    }
+                }
+            }
+            if (lead.getInterestedCourses() != null) {
+                for (Course c : lead.getInterestedCourses()) {
+                    if (c != null && c.getPrograms() != null) {
+                        for (Program p : c.getPrograms()) {
+                            if (p != null && p.getId() != null) {
+                                ids.add(p.getId());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ids;
+    }
+
+    private Set<UUID> resolveLeadCourseTypeIds(Lead lead) {
+        Set<UUID> ids = new HashSet<>();
+        if (lead.getCourseType() != null && lead.getCourseType().getId() != null) {
+            ids.add(lead.getCourseType().getId());
+        } else {
+            if (lead.getCourse() != null && lead.getCourse().getCourseType() != null
+                    && lead.getCourse().getCourseType().getId() != null) {
+                ids.add(lead.getCourse().getCourseType().getId());
+            }
+            if (lead.getInterestedCourses() != null) {
+                for (Course c : lead.getInterestedCourses()) {
+                    if (c != null && c.getCourseType() != null && c.getCourseType().getId() != null) {
+                        ids.add(c.getCourseType().getId());
+                    }
+                }
+            }
+        }
+        return ids;
     }
 
     private boolean hasConflictingTargets(List<LeadAllocationRule> rules) {
@@ -1256,6 +1361,11 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
                 : (lead.getInterestedCourses() != null && !lead.getInterestedCourses().isEmpty()
                         ? lead.getInterestedCourses().iterator().next()
                         : null);
+        Program primaryProgram = lead.getProgram() != null
+                ? lead.getProgram()
+                : (lead.getPrograms() != null && !lead.getPrograms().isEmpty()
+                        ? lead.getPrograms().iterator().next()
+                        : null);
         com.app.datadistribution.entity.CourseType effectiveCourseType = lead.getCourseType() != null
                 ? lead.getCourseType()
                 : (primaryCourse != null ? primaryCourse.getCourseType() : null);
@@ -1289,6 +1399,10 @@ public class LeadAllocationRuleEngineServiceImpl implements ILeadAllocationRuleE
                 .leadSourceName(primarySource != null ? primarySource.getName() : null)
                 .courseId(primaryCourse != null ? primaryCourse.getId() : null)
                 .courseName(primaryCourse != null ? primaryCourse.getCourseName() : null)
+                .programId(primaryProgram != null ? primaryProgram.getId() : null)
+                .programName(primaryProgram != null ? primaryProgram.getName() : null)
+                .boardId(lead.getBoard() != null ? lead.getBoard().getId() : null)
+                .boardName(lead.getBoard() != null ? lead.getBoard().getName() : null)
                 .gradeId(lead.getGrade() != null ? lead.getGrade().getId() : null)
                 .gradeName(lead.getGrade() != null ? lead.getGrade().getName() : null)
                 .courseTypeId(effectiveCourseType != null ? effectiveCourseType.getId() : null)

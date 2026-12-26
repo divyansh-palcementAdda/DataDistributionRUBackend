@@ -30,6 +30,7 @@ import com.app.datadistribution.common.PageResponseDTO;
 import com.app.datadistribution.controller.LeadAllocationRuleController;
 import com.app.datadistribution.dto.allocation.AllocationAttemptLogResponse;
 import com.app.datadistribution.dto.allocation.AllocationEngineConfigResponse;
+import com.app.datadistribution.dto.allocation.AllocationRuleFilterOptionsResponse;
 import com.app.datadistribution.dto.allocation.AllocationRuleRequest;
 import com.app.datadistribution.dto.allocation.AllocationRuleResponse;
 import com.app.datadistribution.dto.allocation.UpdateAllocationEngineConfigRequest;
@@ -38,6 +39,7 @@ import com.app.datadistribution.enums.AllocationAttemptStatus;
 import com.app.datadistribution.enums.AllocationFailureReason;
 import com.app.datadistribution.enums.AllocationTargetType;
 import com.app.datadistribution.enums.RoleType;
+import com.app.datadistribution.enums.Status;
 import com.app.datadistribution.exception.BadRequestException;
 import com.app.datadistribution.repository.*;
 import com.app.datadistribution.service.engine.LeadDistributionEngine;
@@ -56,6 +58,8 @@ class LeadAllocationRuleControllerAndServiceTest {
     @Mock private GradeRepository gradeRepository;
     @Mock private CourseTypeRepository courseTypeRepository;
     @Mock private StreamRepository streamRepository;
+    @Mock private ProgramRepository programRepository;
+    @Mock private BoardRepository boardRepository;
     @Mock private CrmSettingRepository crmSettingRepository;
 
     private LeadAllocationRuleServiceImpl ruleService;
@@ -66,6 +70,17 @@ class LeadAllocationRuleControllerAndServiceTest {
     private User adminUser;
     private Department admissionsDept;
     private Course mbaCourse;
+    private Course llbCourse;
+    private Program somProgram;
+    private Program solProgram;
+    private CourseType pgType;
+    private CourseType ugType;
+    private Board financeBoard;
+    private Board marketingBoard;
+    private Stream commerceStream;
+    private Grade gradGrade;
+    private LeadSource metaSource;
+    private LeadSource webSource;
     private List<LeadAllocationRule> inMemoryRules;
     private AtomicReference<CrmSetting> storedEngineSetting;
 
@@ -75,6 +90,8 @@ class LeadAllocationRuleControllerAndServiceTest {
                 ruleRepository, attemptLogRepository, userRepository, departmentRepository,
                 courseRepository, leadSourceRepository, gradeRepository, courseTypeRepository, streamRepository);
         ruleService.setCrmSettingRepository(crmSettingRepository);
+        ruleService.setProgramRepository(programRepository);
+        ruleService.setBoardRepository(boardRepository);
         controller = new LeadAllocationRuleController(ruleService);
 
         inMemoryRules = new ArrayList<>();
@@ -104,8 +121,41 @@ class LeadAllocationRuleControllerAndServiceTest {
                 .build();
         adminUser.setId(UUID.randomUUID());
 
-        mbaCourse = Course.builder().courseName("MBA").courseCode("MBA").build();
+        pgType = CourseType.builder().name("Post Graduate").status(Status.ACTIVE).build();
+        pgType.setId(UUID.randomUUID());
+        ugType = CourseType.builder().name("Undergraduate").status(Status.ACTIVE).build();
+        ugType.setId(UUID.randomUUID());
+
+        somProgram = Program.builder().name("School of Management").code("SOM").status(Status.ACTIVE).courses(new HashSet<>()).build();
+        somProgram.setId(UUID.randomUUID());
+        solProgram = Program.builder().name("School of Law").code("SOL").status(Status.ACTIVE).courses(new HashSet<>()).build();
+        solProgram.setId(UUID.randomUUID());
+
+        mbaCourse = Course.builder()
+                .courseName("MBA").courseCode("MBA").status(Status.ACTIVE)
+                .courseType(pgType).programs(new HashSet<>(Set.of(somProgram)))
+                .build();
         mbaCourse.setId(UUID.randomUUID());
+        llbCourse = Course.builder()
+                .courseName("LLB").courseCode("LLB").status(Status.ACTIVE)
+                .courseType(ugType).programs(new HashSet<>(Set.of(solProgram)))
+                .build();
+        llbCourse.setId(UUID.randomUUID());
+        somProgram.getCourses().add(mbaCourse);
+        solProgram.getCourses().add(llbCourse);
+
+        financeBoard = Board.builder().name("Finance").code("FIN").active(true).build();
+        financeBoard.setId(UUID.randomUUID());
+        marketingBoard = Board.builder().name("Marketing").code("MKT").active(true).build();
+        marketingBoard.setId(UUID.randomUUID());
+        commerceStream = Stream.builder().name("Commerce").code("COM").active(true).build();
+        commerceStream.setId(UUID.randomUUID());
+        gradGrade = Grade.builder().name("Graduate").code("GRAD").active(true).build();
+        gradGrade.setId(UUID.randomUUID());
+        metaSource = LeadSource.builder().name("Meta Ads").code("META_ADS").active(true).build();
+        metaSource.setId(UUID.randomUUID());
+        webSource = LeadSource.builder().name("Website").code("WEBSITE").active(true).build();
+        webSource.setId(UUID.randomUUID());
 
         SecurityContext ctx = mock(SecurityContext.class);
         Authentication auth = mock(Authentication.class);
@@ -119,6 +169,34 @@ class LeadAllocationRuleControllerAndServiceTest {
         lenient().when(userRepository.findById(adminUser.getId())).thenReturn(Optional.of(adminUser));
         lenient().when(departmentRepository.findById(admissionsDept.getId())).thenReturn(Optional.of(admissionsDept));
         lenient().when(courseRepository.findById(mbaCourse.getId())).thenReturn(Optional.of(mbaCourse));
+        lenient().when(courseRepository.findById(llbCourse.getId())).thenReturn(Optional.of(llbCourse));
+        lenient().when(programRepository.findById(somProgram.getId())).thenReturn(Optional.of(somProgram));
+        lenient().when(programRepository.findById(solProgram.getId())).thenReturn(Optional.of(solProgram));
+        lenient().when(courseTypeRepository.findById(pgType.getId())).thenReturn(Optional.of(pgType));
+        lenient().when(courseTypeRepository.findById(ugType.getId())).thenReturn(Optional.of(ugType));
+        lenient().when(boardRepository.findById(financeBoard.getId())).thenReturn(Optional.of(financeBoard));
+        lenient().when(boardRepository.findById(marketingBoard.getId())).thenReturn(Optional.of(marketingBoard));
+        lenient().when(streamRepository.findById(commerceStream.getId())).thenReturn(Optional.of(commerceStream));
+        lenient().when(gradeRepository.findById(gradGrade.getId())).thenReturn(Optional.of(gradGrade));
+        lenient().when(leadSourceRepository.findById(metaSource.getId())).thenReturn(Optional.of(metaSource));
+        lenient().when(leadSourceRepository.findById(webSource.getId())).thenReturn(Optional.of(webSource));
+        lenient().when(programRepository.findAllByStatusAndIsDeletedFalseOrderByNameAsc(Status.ACTIVE))
+                .thenReturn(List.of(somProgram, solProgram));
+        lenient().when(courseRepository.findActiveCoursesWithProgramsAndType())
+                .thenReturn(List.of(llbCourse, mbaCourse));
+        lenient().when(courseTypeRepository.findAll()).thenReturn(List.of(pgType, ugType));
+        lenient().when(boardRepository.findAll()).thenReturn(List.of(financeBoard, marketingBoard));
+        lenient().when(streamRepository.findAll()).thenReturn(List.of(commerceStream));
+        lenient().when(gradeRepository.findAll()).thenReturn(List.of(gradGrade));
+        lenient().when(leadSourceRepository.findAll()).thenReturn(List.of(metaSource, webSource));
+        lenient().when(courseRepository.findActiveCoursesByProgramIds(anyCollection())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            Collection<UUID> pIds = inv.getArgument(0);
+            List<Course> res = new ArrayList<>();
+            if (pIds.contains(somProgram.getId())) res.add(mbaCourse);
+            if (pIds.contains(solProgram.getId())) res.add(llbCourse);
+            return res;
+        });
 
         lenient().when(ruleRepository.findByIsDeletedFalseOrderByPriorityAscCreatedAtAscIdAsc())
                 .thenAnswer(inv -> inMemoryRules.stream().filter(r -> !r.isDeleted()).toList());
@@ -186,7 +264,7 @@ class LeadAllocationRuleControllerAndServiceTest {
         when(ruleRepository.findAll(any(Specification.class), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(inMemoryRules));
         PageResponseDTO<AllocationRuleResponse> page = controller.getRules(
-                0, 10, "priority", "ASC", null, null, null, null, null, null, null, null).getBody().getData();
+                0, 10, "priority", "ASC", null, null, null, null, null, null, null, null, null, null).getBody().getData();
         assertEquals(1, page.getTotalElements());
 
         // Soft delete
@@ -343,7 +421,10 @@ class LeadAllocationRuleControllerAndServiceTest {
         // Verify exact dynamic RBAC permissions on every endpoint
         assertPreAuth(LeadAllocationRuleController.class.getMethod("getRules",
                 int.class, int.class, String.class, String.class, String.class, Boolean.class,
-                AllocationTargetType.class, UUID.class, UUID.class, UUID.class, UUID.class, UUID.class),
+                AllocationTargetType.class, UUID.class, UUID.class, UUID.class, UUID.class, UUID.class, UUID.class, UUID.class),
+                "LEAD_ALLOCATION_RULE_VIEW");
+        assertPreAuth(LeadAllocationRuleController.class.getMethod("getSynchronizedFilterOptions",
+                List.class, List.class, List.class, List.class, List.class),
                 "LEAD_ALLOCATION_RULE_VIEW");
         assertPreAuth(LeadAllocationRuleController.class.getMethod("createRule", AllocationRuleRequest.class),
                 "LEAD_ALLOCATION_RULE_CREATE");
@@ -367,6 +448,113 @@ class LeadAllocationRuleControllerAndServiceTest {
                 "LEAD_ALLOCATION_CONFIGURATION_VIEW");
         assertPreAuth(LeadAllocationRuleController.class.getMethod("updateConfiguration", UpdateAllocationEngineConfigRequest.class),
                 "LEAD_ALLOCATION_CONFIGURATION_UPDATE");
+    }
+
+    @Test
+    @DisplayName("Multi-select condition rule CRUD saves & serializes all 7 condition dimensions cleanly")
+    void testMultiSelectConditionsCrudAndSerialization() throws Exception {
+        AllocationRuleRequest multiCondReq = AllocationRuleRequest.builder()
+                .ruleName("Multi-Condition MBA & LLB Rule")
+                .priority(1)
+                .targetType(AllocationTargetType.USER)
+                .targetUserId(counselor.getId())
+                .programIds(List.of(somProgram.getId(), solProgram.getId()))
+                .courseIds(List.of(mbaCourse.getId(), llbCourse.getId()))
+                .courseTypeIds(List.of(pgType.getId(), ugType.getId()))
+                .boardIds(List.of(financeBoard.getId(), marketingBoard.getId()))
+                .streamIds(List.of(commerceStream.getId()))
+                .gradeIds(List.of(gradGrade.getId()))
+                .leadSourceIds(List.of(metaSource.getId(), webSource.getId()))
+                .build();
+
+        AllocationRuleResponse created = controller.createRule(multiCondReq).getBody().getData();
+        assertEquals(7, created.getSpecificityCount());
+        assertEquals(2, created.getProgramIds().size());
+        assertEquals(2, created.getCourseIds().size());
+        assertEquals(2, created.getCourseTypeIds().size());
+        assertEquals(2, created.getBoardIds().size());
+        assertEquals(1, created.getStreamIds().size());
+        assertEquals(1, created.getGradeIds().size());
+        assertEquals(2, created.getLeadSourceIds().size());
+        assertTrue(created.getProgramName().contains("School of Management"));
+        assertTrue(created.getBoardName().contains("Finance"));
+    }
+
+    @Test
+    @DisplayName("Filter synchronization derives valid Program/Course/CourseType combinations and flags invalid ones")
+    void testSynchronizedFilterOptionsAcrossProgramsCoursesAndCourseTypes() {
+        // Scenario A: Select SOM Program -> filters Courses to MBA and Course Types to PG
+        AllocationRuleFilterOptionsResponse somOpts = controller.getSynchronizedFilterOptions(
+                List.of(somProgram.getId()), null, null, null, null).getBody().getData();
+        assertEquals(1, somOpts.getCourses().size());
+        assertEquals(mbaCourse.getId(), somOpts.getCourses().get(0).getId());
+        assertEquals(1, somOpts.getCourseTypes().size());
+        assertEquals(pgType.getId(), somOpts.getCourseTypes().get(0).getId());
+        assertEquals(2, somOpts.getBoards().size());
+        assertEquals(1, somOpts.getStreams().size());
+
+        // Scenario B: Select LLB Course -> narrows Programs to SOL and Course Types to UG
+        AllocationRuleFilterOptionsResponse llbOpts = controller.getSynchronizedFilterOptions(
+                null, List.of(llbCourse.getId()), null, null, null).getBody().getData();
+        assertEquals(1, llbOpts.getPrograms().size());
+        assertEquals(solProgram.getId(), llbOpts.getPrograms().get(0).getId());
+        assertEquals(1, llbOpts.getCourseTypes().size());
+        assertEquals(ugType.getId(), llbOpts.getCourseTypes().get(0).getId());
+
+        // Scenario C: Select UG Course Type -> narrows Courses to LLB and Programs to SOL
+        AllocationRuleFilterOptionsResponse ugOpts = controller.getSynchronizedFilterOptions(
+                null, null, List.of(ugType.getId()), null, null).getBody().getData();
+        assertEquals(1, ugOpts.getCourses().size());
+        assertEquals(llbCourse.getId(), ugOpts.getCourses().get(0).getId());
+        assertEquals(1, ugOpts.getPrograms().size());
+        assertEquals(solProgram.getId(), ugOpts.getPrograms().get(0).getId());
+
+        // Incompatible combo: SOM Program + LLB Course -> marks LLB invalid
+        AllocationRuleFilterOptionsResponse mismatchOpts = controller.getSynchronizedFilterOptions(
+                List.of(somProgram.getId()), List.of(llbCourse.getId()), null, null, null).getBody().getData();
+        assertTrue(mismatchOpts.getInvalidCourseIds().contains(llbCourse.getId()));
+        assertFalse(mismatchOpts.getWarnings().isEmpty());
+
+        // Clear all filters -> restores all canonical options
+        AllocationRuleFilterOptionsResponse cleared = controller.getSynchronizedFilterOptions(
+                null, null, null, null, null).getBody().getData();
+        assertEquals(2, cleared.getPrograms().size());
+        assertEquals(2, cleared.getCourses().size());
+        assertEquals(2, cleared.getCourseTypes().size());
+    }
+
+    @Test
+    @DisplayName("Backend validation rejects invalid Program/Course/CourseType combinations")
+    void testBackendValidationRejectsInvalidMasterCombinations() {
+        // Course LLB not mapped to SOM Program
+        assertThrows(BadRequestException.class, () -> ruleService.createRule(AllocationRuleRequest.builder()
+                .ruleName("Invalid Program-Course")
+                .priority(1)
+                .targetType(AllocationTargetType.USER)
+                .targetUserId(counselor.getId())
+                .programIds(List.of(somProgram.getId()))
+                .courseIds(List.of(llbCourse.getId()))
+                .build()));
+
+        // Course MBA belongs to PG, not UG
+        assertThrows(BadRequestException.class, () -> ruleService.createRule(AllocationRuleRequest.builder()
+                .ruleName("Invalid Course-CourseType")
+                .priority(1)
+                .targetType(AllocationTargetType.USER)
+                .targetUserId(counselor.getId())
+                .courseIds(List.of(mbaCourse.getId()))
+                .courseTypeIds(List.of(ugType.getId()))
+                .build()));
+
+        // Program SOM has zero UG courses
+        assertThrows(BadRequestException.class, () -> ruleService.createRule(AllocationRuleRequest.builder()
+                .ruleName("Invalid Program-CourseType")
+                .priority(1)
+                .targetType(AllocationTargetType.USER)
+                .targetUserId(counselor.getId())
+                .programIds(List.of(somProgram.getId()))
+                .courseTypeIds(List.of(ugType.getId()))
+                .build()));
     }
 
     private void assertPreAuth(java.lang.reflect.Method method, String expectedPermission) {
