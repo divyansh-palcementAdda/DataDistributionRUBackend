@@ -443,7 +443,129 @@ public final class PermissionMetadataRegistry {
         reg(map, PermissionType.STUDENT_WHATSAPP_MESSAGE_SEND_ACTION, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Open WhatsApp Web/Desktop and Record Send Attempts");
         reg(map, PermissionType.STUDENT_WHATSAPP_MESSAGE_HISTORY_VIEW, PermissionEntity.LEAD, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Student WhatsApp Messaging Audit History");
 
+        // ==========================================
+        // DATA CENTER MODULE WORKFLOW & ADMIN PERMISSIONS
+        // ==========================================
+        reg(map, PermissionType.DATA_CENTER_DASHBOARD_VIEW, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Data Center Dashboard & Stage Counts");
+        reg(map, PermissionType.DATA_CENTER_VIEW_COLLECTED, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Collected Stage Records");
+        reg(map, PermissionType.DATA_CENTER_CREATE_COLLECTED, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.CREATE, "Create Collected Stage Records");
+        reg(map, PermissionType.DATA_CENTER_UPDATE_COLLECTED, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Update Collected Stage Records");
+        reg(map, PermissionType.DATA_CENTER_BULK_UPLOAD, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPLOAD, "Bulk Upload Collected Data Excel Files");
+        reg(map, PermissionType.DATA_CENTER_VIEW_COLLECTION_STATS, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Collection Team Aggregate Statistics");
+
+        reg(map, PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Data Center Validation Queue");
+        reg(map, PermissionType.DATA_CENTER_UPDATE_VALIDATION_DATA, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Update Student Details During Validation");
+        reg(map, PermissionType.DATA_CENTER_MARK_VALIDATED, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Mark Data Center Record as Validated");
+        reg(map, PermissionType.DATA_CENTER_MARK_WRONG_NUMBER, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Mark Data Center Record as Wrong Number");
+        reg(map, PermissionType.DATA_CENTER_MARK_BAD, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Mark Data Center Record as Bad Data");
+        reg(map, PermissionType.DATA_CENTER_VIEW_VALIDATION_STATS, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Validation Team Aggregate Statistics");
+
+        reg(map, PermissionType.DATA_CENTER_VIEW_COMMUNITY, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Community Enrichment Queue & Records");
+        reg(map, PermissionType.DATA_CENTER_UPDATE_COMMUNITY_DATA, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.UPDATE, "Enrich Community Stage Student Information");
+        reg(map, PermissionType.DATA_CENTER_MARK_COMMUNITY, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXECUTE, "Mark Data Center Record as Community Complete");
+        reg(map, PermissionType.DATA_CENTER_VIEW_COMMUNITY_STATS, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.VIEW, "View Community Team Aggregate Statistics");
+
+        reg(map, PermissionType.DATA_CENTER_VIEW_ALL, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View All Data Center Stages & Records");
+        reg(map, PermissionType.DATA_CENTER_MANAGE_STAGE_ASSIGNMENTS, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.ASSIGN, "Assign and Reassign Data Center Stage Owners");
+        reg(map, PermissionType.DATA_CENTER_MANAGE_FIELD_PERMISSIONS, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.MANAGE, "Configure Data Center Field & User Permissions");
+        reg(map, PermissionType.DATA_CENTER_VIEW_AUDIT, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View Data Center Stage, Import, and Audit History");
+        reg(map, PermissionType.DATA_CENTER_EXPORT, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXPORT, "Export Authorized Data Center Records");
+        reg(map, PermissionType.DATA_CENTER_TRANSFER_TO_LEADS, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.EXECUTE, "Transfer Qualified Community Records to Leads CRM");
+        reg(map, PermissionType.DATA_CENTER_MANAGE_CONFIGURATION, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.MANAGE, "Manage Data Center Stage & Mandatory Field Configuration");
+
+        // ==========================================
+        // DATA CENTER FIELD-LEVEL PERMISSIONS (DATA_CENTER_FIELD)
+        // ==========================================
+        registerDataCenterField(map, PermissionType.DC_FIELD_FULL_NAME_READ, PermissionType.DC_FIELD_FULL_NAME_WRITE,
+                "fullName", "Student Name", "Student Basic Information", 10, "student full name");
+        registerDataCenterField(map, PermissionType.DC_FIELD_STUDENT_PHONE_READ, PermissionType.DC_FIELD_STUDENT_PHONE_WRITE,
+                "studentPhone", "Student Phone Number", "Student Basic Information", 20, "student primary phone number");
+        registerDataCenterField(map, PermissionType.DC_FIELD_PARENT_PHONE_READ, PermissionType.DC_FIELD_PARENT_PHONE_WRITE,
+                "parentGuardianPhone", "Parent/Guardian Phone", "Student Basic Information", 30, "parent or guardian phone number");
+        registerDataCenterField(map, PermissionType.DC_FIELD_ALTERNATE_PHONE_READ, PermissionType.DC_FIELD_ALTERNATE_PHONE_WRITE,
+                "alternatePhoneNumber", "Alternate Phone", "Student Basic Information", 40, "alternate contact phone");
+        registerDataCenterField(map, PermissionType.DC_FIELD_EMAIL_READ, PermissionType.DC_FIELD_EMAIL_WRITE,
+                "email", "Email Address", "Student Basic Information", 50, "student email address");
+        registerDataCenterField(map, PermissionType.DC_FIELD_CITY_READ, PermissionType.DC_FIELD_CITY_WRITE,
+                "city", "City", "Student Basic Information", 60, "student city");
+        registerDataCenterField(map, PermissionType.DC_FIELD_STATE_READ, PermissionType.DC_FIELD_STATE_WRITE,
+                "state", "State", "Student Basic Information", 70, "student state");
+        registerDataCenterField(map, PermissionType.DC_FIELD_COUNTRY_READ, PermissionType.DC_FIELD_COUNTRY_WRITE,
+                "country", "Country", "Student Basic Information", 80, "student country");
+        registerDataCenterField(map, PermissionType.DC_FIELD_ADDRESS_READ, PermissionType.DC_FIELD_ADDRESS_WRITE,
+                "address", "Address", "Student Basic Information", 90, "student residential address");
+        registerDataCenterField(map, PermissionType.DC_FIELD_PREFERRED_LOCATION_READ, PermissionType.DC_FIELD_PREFERRED_LOCATION_WRITE,
+                "preferredLocation", "Preferred Study Location", "Student Basic Information", 100, "preferred study state and city");
+        registerDataCenterField(map, PermissionType.DC_FIELD_PERSONAL_DETAILS_READ, PermissionType.DC_FIELD_PERSONAL_DETAILS_WRITE,
+                "personalDetails", "Personal Details (DOB, Gender, Category)", "Student Basic Information", 110, "date of birth, gender, and category");
+
+        registerDataCenterField(map, PermissionType.DC_FIELD_GRADE_READ, PermissionType.DC_FIELD_GRADE_WRITE,
+                "grade", "Grade", "Academic Information", 120, "student grade");
+        registerDataCenterField(map, PermissionType.DC_FIELD_BOARD_READ, PermissionType.DC_FIELD_BOARD_WRITE,
+                "board", "Board", "Academic Information", 130, "education board");
+        registerDataCenterField(map, PermissionType.DC_FIELD_STREAM_READ, PermissionType.DC_FIELD_STREAM_WRITE,
+                "stream", "Stream", "Academic Information", 140, "academic stream");
+        registerDataCenterField(map, PermissionType.DC_FIELD_COURSE_TYPE_READ, PermissionType.DC_FIELD_COURSE_TYPE_WRITE,
+                "courseType", "Course Type", "Academic Information", 150, "course type");
+        registerDataCenterField(map, PermissionType.DC_FIELD_COURSE_READ, PermissionType.DC_FIELD_COURSE_WRITE,
+                "course", "Course", "Academic Information", 160, "primary course interest");
+        registerDataCenterField(map, PermissionType.DC_FIELD_INTERESTED_COURSES_READ, PermissionType.DC_FIELD_INTERESTED_COURSES_WRITE,
+                "interestedCourses", "Course Interests", "Academic Information", 170, "multiple interested courses");
+        registerDataCenterField(map, PermissionType.DC_FIELD_PROGRAM_READ, PermissionType.DC_FIELD_PROGRAM_WRITE,
+                "program", "Program Interests", "Academic Information", 180, "academic program interests");
+        registerDataCenterField(map, PermissionType.DC_FIELD_SPECIALIZATION_READ, PermissionType.DC_FIELD_SPECIALIZATION_WRITE,
+                "specialization", "Specialization", "Academic Information", 190, "academic specialization");
+        registerDataCenterField(map, PermissionType.DC_FIELD_ACADEMIC_DETAILS_READ, PermissionType.DC_FIELD_ACADEMIC_DETAILS_WRITE,
+                "academicDetails", "Academic Session & Year", "Academic Information", 200, "academic session, year, passing year, and current status");
+
+        registerDataCenterField(map, PermissionType.DC_FIELD_COLLECTION_SOURCE_READ, PermissionType.DC_FIELD_COLLECTION_SOURCE_WRITE,
+                "collectionSource", "Collection Source & Batch", "Source & Workflow Information", 210, "collection source, campaign, and source remarks");
+        registerDataCenterField(map, PermissionType.DC_FIELD_VALIDATION_REMARKS_READ, PermissionType.DC_FIELD_VALIDATION_REMARKS_WRITE,
+                "validationRemarks", "Validation Remarks & Outcome", "Source & Workflow Information", 220, "validation remarks and rejection reasons");
+        registerDataCenterField(map, PermissionType.DC_FIELD_COMMUNITY_REMARKS_READ, PermissionType.DC_FIELD_COMMUNITY_REMARKS_WRITE,
+                "communityRemarks", "Community Remarks", "Source & Workflow Information", 230, "community enrichment remarks");
+        registerDataCenterField(map, PermissionType.DC_FIELD_FOLLOW_UP_READ, PermissionType.DC_FIELD_FOLLOW_UP_WRITE,
+                "followUp", "Contact & Follow-up Dates", "Source & Workflow Information", 240, "last contacted and next follow-up dates");
+        registerDataCenterField(map, PermissionType.DC_FIELD_AUDIT_INFO_READ, null,
+                "auditInfo", "Ownership & Audit Metadata", "Source & Workflow Information", 250, "collector, validator, community owner, and audit metadata");
+
         return map;
+    }
+
+    private static void registerDataCenterField(Map<PermissionType, PermissionMetadata> map,
+                                                PermissionType readPerm,
+                                                PermissionType writePerm,
+                                                String fieldKey,
+                                                String fieldLabel,
+                                                String fieldGroup,
+                                                int displayOrder,
+                                                String fieldSubject) {
+        if (readPerm != null) {
+            map.put(readPerm, PermissionMetadata.builder()
+                    .code(readPerm.name())
+                    .description("View " + fieldSubject + " in Data Center")
+                    .entity(PermissionEntity.DATA_CENTER)
+                    .permissionGroup(PermissionGroup.DATA_CENTER_FIELD)
+                    .permissionType(PermissionOperationType.VIEW)
+                    .fieldKey(fieldKey)
+                    .fieldLabel(fieldLabel)
+                    .fieldGroup(fieldGroup)
+                    .displayOrder(displayOrder)
+                    .build());
+        }
+        if (writePerm != null) {
+            map.put(writePerm, PermissionMetadata.builder()
+                    .code(writePerm.name())
+                    .description("Edit " + fieldSubject + " in Data Center")
+                    .entity(PermissionEntity.DATA_CENTER)
+                    .permissionGroup(PermissionGroup.DATA_CENTER_FIELD)
+                    .permissionType(PermissionOperationType.EDIT)
+                    .fieldKey(fieldKey)
+                    .fieldLabel(fieldLabel)
+                    .fieldGroup(fieldGroup)
+                    .displayOrder(displayOrder + 1)
+                    .build());
+        }
     }
 
     private static void registerInfoPanelField(Map<PermissionType, PermissionMetadata> map,

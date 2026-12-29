@@ -36,4 +36,7 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
          + "WHERE d.id = :departmentId AND u.isDeleted = false AND u.active = true AND u.locked = false "
          + "ORDER BY u.createdAt ASC, u.id ASC")
     List<User> findActiveUsersByDepartmentId(@Param("departmentId") UUID departmentId);
+
+    @Query("SELECT DISTINCT u FROM User u LEFT JOIN FETCH u.roles WHERE u.isDeleted = false ORDER BY u.firstName ASC, u.lastName ASC")
+    List<User> findAllNonDeletedWithRoles();
 }

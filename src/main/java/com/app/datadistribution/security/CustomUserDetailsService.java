@@ -12,11 +12,16 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.app.datadistribution.entity.DataCenterUserPermission;
 import com.app.datadistribution.entity.Permission;
 import com.app.datadistribution.entity.Role;
 import com.app.datadistribution.entity.User;
+import com.app.datadistribution.repository.DataCenterUserPermissionRepository;
 import com.app.datadistribution.repository.UserRepository;
 import com.app.datadistribution.service.interfaces.IRoleService;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +33,13 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     private final UserRepository userRepository;
     private final IRoleService roleService;
+
+    @Autowired(required = false)
+    private DataCenterUserPermissionRepository dataCenterUserPermissionRepository;
+
+    public void setDataCenterUserPermissionRepository(DataCenterUserPermissionRepository repo) {
+        this.dataCenterUserPermissionRepository = repo;
+    }
 
     @Transactional(readOnly = true)
     public UserDetails loadUserById(UUID id) throws UsernameNotFoundException {
@@ -57,8 +69,7 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     private UserDetails buildUserDetails(User user) {
         List<GrantedAuthority> authorities = new ArrayList<>();
-        List<String> loadedPermissions = new ArrayList<>();
-        List<String> loadedRoles = new ArrayList<>();
+        Set<String> permissionNames = new LinkedHashSet<>();
 
         if (user.getRoles() != null) {
             for (Role role : user.getRoles()) {
@@ -68,19 +79,36 @@ public class CustomUserDetailsService implements UserDetailsService {
                         roleName = "ROLE_" + roleName;
                     }
                     authorities.add(new SimpleGrantedAuthority(roleName));
-                    loadedRoles.add(roleName);
 
                     if (role.getPermissions() != null) {
                         for (Permission permission : role.getPermissions()) {
                             if (permission.isActive() && !permission.isDeleted()) {
-                                String permissionName = permission.getName().toUpperCase();
-                                authorities.add(new SimpleGrantedAuthority(permissionName));
-                                loadedPermissions.add(permissionName);
+                                permissionNames.add(permission.getName().toUpperCase());
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (dataCenterUserPermissionRepository != null && user.getId() != null) {
+            List<DataCenterUserPermission> overrides = dataCenterUserPermissionRepository
+                    .findByUserIdAndIsDeletedFalse(user.getId());
+            if (overrides != null) {
+                for (DataCenterUserPermission ov : overrides) {
+                    if (ov.getPermissionName() == null || ov.getPermissionName().isBlank()) continue;
+                    String permName = ov.getPermissionName().trim().toUpperCase();
+                    if ("REVOKE".equalsIgnoreCase(ov.getGrantType())) {
+                        permissionNames.remove(permName);
+                    } else if ("GRANT".equalsIgnoreCase(ov.getGrantType())) {
+                        permissionNames.add(permName);
+                    }
+                }
+            }
+        }
+
+        for (String permName : permissionNames) {
+            authorities.add(new SimpleGrantedAuthority(permName));
         }
 
         return new UserDetailsImpl(

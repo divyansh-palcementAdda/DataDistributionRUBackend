@@ -80,6 +80,14 @@ public class DatabaseSeeder implements CommandLineRunner {
 	private final com.app.datadistribution.entity.LeadSource leadSourceEntityHelper = null;
 	private final jakarta.persistence.EntityManager entityManager;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.app.datadistribution.repository.DataCenterStageFieldConfigRepository dataCenterStageFieldConfigRepository;
+
+	public void setDataCenterStageFieldConfigRepository(
+			com.app.datadistribution.repository.DataCenterStageFieldConfigRepository repo) {
+		this.dataCenterStageFieldConfigRepository = repo;
+	}
+
 	@org.springframework.beans.factory.annotation.Value("${app.seed.default-superadmin-password:Admin@123}")
 	private String defaultSuperAdminPassword;
 
@@ -113,6 +121,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		cleanupActiveFollowUpsForRegisteredLeads();
 		seedDashboardCards();
 		seedCrmSettings();
+		seedDataCenterStageFieldConfigs();
 		log.info("Database seeding completed successfully!");
 	}
 
@@ -333,7 +342,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		Set<Permission> adminPermissions = filterPermissions(allPermissions,
 				"USER_", "AUTH_", "LEAD_", "LEADSOURCE_", "LEAD_STATUS_",
 				"BOARD_", "GRADE_", "DASHBOARD_", "COURSE_", "PROGRAM_", "FOLLOWUP_",
-				"FOLLOW_UP_", "FEEDBACK_", "DEPARTMENT_", "ROLE_", "PERMISSION_", "DROPDOWN_", "DATA_SEGREGATION_", "USER_ACTIVITY_", "EMAIL_", "INFO_PANEL_", "REPORT_", "STUDENT_WHATSAPP_", "WHATSAPP_");
+				"FOLLOW_UP_", "FEEDBACK_", "DEPARTMENT_", "ROLE_", "PERMISSION_", "DROPDOWN_", "DATA_SEGREGATION_", "USER_ACTIVITY_", "EMAIL_", "INFO_PANEL_", "REPORT_", "STUDENT_WHATSAPP_", "WHATSAPP_", "DATA_CENTER_", "DC_FIELD_");
 		syncRoleDefaultPermissions(RoleType.ADMIN.name(), "Administrator Role", adminPermissions);
 
 		// 3. HOD Role (Department-level Operational & Management Access)
@@ -476,6 +485,161 @@ public class DatabaseSeeder implements CommandLineRunner {
 				})
 				.collect(Collectors.toSet());
 		syncRoleDefaultPermissions(RoleType.COUNSELOR.name(), "Counselor Operational Role", counselorPermissions);
+
+		// 5. DATA_COLLECTION Role (Data Center Stage 1)
+		Set<Permission> dataCollectionPermissions = allPermissions.stream()
+				.filter(p -> Set.of(
+						PermissionType.DATA_CENTER_DASHBOARD_VIEW.name(),
+						PermissionType.DATA_CENTER_VIEW_COLLECTED.name(),
+						PermissionType.DATA_CENTER_CREATE_COLLECTED.name(),
+						PermissionType.DATA_CENTER_UPDATE_COLLECTED.name(),
+						PermissionType.DATA_CENTER_BULK_UPLOAD.name(),
+						PermissionType.DATA_CENTER_VIEW_COLLECTION_STATS.name(),
+						PermissionType.DC_FIELD_FULL_NAME_READ.name(),
+						PermissionType.DC_FIELD_FULL_NAME_WRITE.name(),
+						PermissionType.DC_FIELD_STUDENT_PHONE_READ.name(),
+						PermissionType.DC_FIELD_STUDENT_PHONE_WRITE.name(),
+						PermissionType.DC_FIELD_CITY_READ.name(),
+						PermissionType.DC_FIELD_CITY_WRITE.name(),
+						PermissionType.DC_FIELD_STATE_READ.name(),
+						PermissionType.DC_FIELD_STATE_WRITE.name(),
+						PermissionType.DC_FIELD_GRADE_READ.name(),
+						PermissionType.DC_FIELD_GRADE_WRITE.name(),
+						PermissionType.DC_FIELD_BOARD_READ.name(),
+						PermissionType.DC_FIELD_BOARD_WRITE.name(),
+						PermissionType.DC_FIELD_STREAM_READ.name(),
+						PermissionType.DC_FIELD_STREAM_WRITE.name(),
+						PermissionType.DC_FIELD_COLLECTION_SOURCE_READ.name(),
+						PermissionType.DC_FIELD_COLLECTION_SOURCE_WRITE.name(),
+						PermissionType.DROPDOWN_GRADE_VIEW.name(),
+						PermissionType.DROPDOWN_BOARD_VIEW.name(),
+						PermissionType.DROPDOWN_STREAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_VIEW.name(),
+						PermissionType.DROPDOWN_PROGRAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_TYPE_VIEW.name()
+				).contains(p.getName()))
+				.collect(Collectors.toSet());
+		syncRoleDefaultPermissions("DATA_COLLECTION", "Data Center Stage 1 - Collection Team", dataCollectionPermissions);
+
+		// 6. DATA_VALIDATION Role (Data Center Stage 2)
+		Set<Permission> dataValidationPermissions = allPermissions.stream()
+				.filter(p -> Set.of(
+						PermissionType.DATA_CENTER_DASHBOARD_VIEW.name(),
+						PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE.name(),
+						PermissionType.DATA_CENTER_UPDATE_VALIDATION_DATA.name(),
+						PermissionType.DATA_CENTER_MARK_VALIDATED.name(),
+						PermissionType.DATA_CENTER_MARK_WRONG_NUMBER.name(),
+						PermissionType.DATA_CENTER_MARK_BAD.name(),
+						PermissionType.DATA_CENTER_VIEW_VALIDATION_STATS.name(),
+						PermissionType.DC_FIELD_FULL_NAME_READ.name(),
+						PermissionType.DC_FIELD_FULL_NAME_WRITE.name(),
+						PermissionType.DC_FIELD_STUDENT_PHONE_READ.name(),
+						PermissionType.DC_FIELD_STUDENT_PHONE_WRITE.name(),
+						PermissionType.DC_FIELD_PARENT_PHONE_READ.name(),
+						PermissionType.DC_FIELD_PARENT_PHONE_WRITE.name(),
+						PermissionType.DC_FIELD_ALTERNATE_PHONE_READ.name(),
+						PermissionType.DC_FIELD_ALTERNATE_PHONE_WRITE.name(),
+						PermissionType.DC_FIELD_EMAIL_READ.name(),
+						PermissionType.DC_FIELD_EMAIL_WRITE.name(),
+						PermissionType.DC_FIELD_CITY_READ.name(),
+						PermissionType.DC_FIELD_CITY_WRITE.name(),
+						PermissionType.DC_FIELD_STATE_READ.name(),
+						PermissionType.DC_FIELD_STATE_WRITE.name(),
+						PermissionType.DC_FIELD_COUNTRY_READ.name(),
+						PermissionType.DC_FIELD_COUNTRY_WRITE.name(),
+						PermissionType.DC_FIELD_GRADE_READ.name(),
+						PermissionType.DC_FIELD_GRADE_WRITE.name(),
+						PermissionType.DC_FIELD_BOARD_READ.name(),
+						PermissionType.DC_FIELD_BOARD_WRITE.name(),
+						PermissionType.DC_FIELD_STREAM_READ.name(),
+						PermissionType.DC_FIELD_STREAM_WRITE.name(),
+						PermissionType.DC_FIELD_COURSE_TYPE_READ.name(),
+						PermissionType.DC_FIELD_COURSE_TYPE_WRITE.name(),
+						PermissionType.DC_FIELD_COURSE_READ.name(),
+						PermissionType.DC_FIELD_COURSE_WRITE.name(),
+						PermissionType.DC_FIELD_PROGRAM_READ.name(),
+						PermissionType.DC_FIELD_PROGRAM_WRITE.name(),
+						PermissionType.DC_FIELD_SPECIALIZATION_READ.name(),
+						PermissionType.DC_FIELD_SPECIALIZATION_WRITE.name(),
+						PermissionType.DC_FIELD_ACADEMIC_DETAILS_READ.name(),
+						PermissionType.DC_FIELD_ACADEMIC_DETAILS_WRITE.name(),
+						PermissionType.DC_FIELD_COLLECTION_SOURCE_READ.name(),
+						PermissionType.DC_FIELD_VALIDATION_REMARKS_READ.name(),
+						PermissionType.DC_FIELD_VALIDATION_REMARKS_WRITE.name(),
+						PermissionType.DC_FIELD_FOLLOW_UP_READ.name(),
+						PermissionType.DC_FIELD_FOLLOW_UP_WRITE.name(),
+						PermissionType.DROPDOWN_GRADE_VIEW.name(),
+						PermissionType.DROPDOWN_BOARD_VIEW.name(),
+						PermissionType.DROPDOWN_STREAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_VIEW.name(),
+						PermissionType.DROPDOWN_PROGRAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_TYPE_VIEW.name()
+				).contains(p.getName()))
+				.collect(Collectors.toSet());
+		syncRoleDefaultPermissions("DATA_VALIDATION", "Data Center Stage 2 - Validation Team", dataValidationPermissions);
+
+		// 7. DATA_COMMUNITY Role (Data Center Stage 3)
+		Set<Permission> dataCommunityPermissions = allPermissions.stream()
+				.filter(p -> Set.of(
+						PermissionType.DATA_CENTER_DASHBOARD_VIEW.name(),
+						PermissionType.DATA_CENTER_VIEW_COMMUNITY.name(),
+						PermissionType.DATA_CENTER_UPDATE_COMMUNITY_DATA.name(),
+						PermissionType.DATA_CENTER_MARK_COMMUNITY.name(),
+						PermissionType.DATA_CENTER_VIEW_COMMUNITY_STATS.name(),
+						PermissionType.DC_FIELD_FULL_NAME_READ.name(),
+						PermissionType.DC_FIELD_FULL_NAME_WRITE.name(),
+						PermissionType.DC_FIELD_STUDENT_PHONE_READ.name(),
+						PermissionType.DC_FIELD_PARENT_PHONE_READ.name(),
+						PermissionType.DC_FIELD_ALTERNATE_PHONE_READ.name(),
+						PermissionType.DC_FIELD_ALTERNATE_PHONE_WRITE.name(),
+						PermissionType.DC_FIELD_EMAIL_READ.name(),
+						PermissionType.DC_FIELD_EMAIL_WRITE.name(),
+						PermissionType.DC_FIELD_CITY_READ.name(),
+						PermissionType.DC_FIELD_CITY_WRITE.name(),
+						PermissionType.DC_FIELD_STATE_READ.name(),
+						PermissionType.DC_FIELD_STATE_WRITE.name(),
+						PermissionType.DC_FIELD_COUNTRY_READ.name(),
+						PermissionType.DC_FIELD_COUNTRY_WRITE.name(),
+						PermissionType.DC_FIELD_ADDRESS_READ.name(),
+						PermissionType.DC_FIELD_ADDRESS_WRITE.name(),
+						PermissionType.DC_FIELD_PREFERRED_LOCATION_READ.name(),
+						PermissionType.DC_FIELD_PREFERRED_LOCATION_WRITE.name(),
+						PermissionType.DC_FIELD_PERSONAL_DETAILS_READ.name(),
+						PermissionType.DC_FIELD_PERSONAL_DETAILS_WRITE.name(),
+						PermissionType.DC_FIELD_GRADE_READ.name(),
+						PermissionType.DC_FIELD_GRADE_WRITE.name(),
+						PermissionType.DC_FIELD_BOARD_READ.name(),
+						PermissionType.DC_FIELD_BOARD_WRITE.name(),
+						PermissionType.DC_FIELD_STREAM_READ.name(),
+						PermissionType.DC_FIELD_STREAM_WRITE.name(),
+						PermissionType.DC_FIELD_COURSE_TYPE_READ.name(),
+						PermissionType.DC_FIELD_COURSE_TYPE_WRITE.name(),
+						PermissionType.DC_FIELD_COURSE_READ.name(),
+						PermissionType.DC_FIELD_COURSE_WRITE.name(),
+						PermissionType.DC_FIELD_INTERESTED_COURSES_READ.name(),
+						PermissionType.DC_FIELD_INTERESTED_COURSES_WRITE.name(),
+						PermissionType.DC_FIELD_PROGRAM_READ.name(),
+						PermissionType.DC_FIELD_PROGRAM_WRITE.name(),
+						PermissionType.DC_FIELD_SPECIALIZATION_READ.name(),
+						PermissionType.DC_FIELD_SPECIALIZATION_WRITE.name(),
+						PermissionType.DC_FIELD_ACADEMIC_DETAILS_READ.name(),
+						PermissionType.DC_FIELD_ACADEMIC_DETAILS_WRITE.name(),
+						PermissionType.DC_FIELD_COLLECTION_SOURCE_READ.name(),
+						PermissionType.DC_FIELD_VALIDATION_REMARKS_READ.name(),
+						PermissionType.DC_FIELD_COMMUNITY_REMARKS_READ.name(),
+						PermissionType.DC_FIELD_COMMUNITY_REMARKS_WRITE.name(),
+						PermissionType.DC_FIELD_FOLLOW_UP_READ.name(),
+						PermissionType.DC_FIELD_FOLLOW_UP_WRITE.name(),
+						PermissionType.DROPDOWN_GRADE_VIEW.name(),
+						PermissionType.DROPDOWN_BOARD_VIEW.name(),
+						PermissionType.DROPDOWN_STREAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_VIEW.name(),
+						PermissionType.DROPDOWN_PROGRAM_VIEW.name(),
+						PermissionType.DROPDOWN_COURSE_TYPE_VIEW.name(),
+						PermissionType.DROPDOWN_SOURCE_VIEW.name()
+				).contains(p.getName()))
+				.collect(Collectors.toSet());
+		syncRoleDefaultPermissions("DATA_COMMUNITY", "Data Center Stage 3 - Community Team", dataCommunityPermissions);
 	}
 
 	private Set<Permission> filterPermissions(Set<Permission> allPermissions, String... prefixes) {
@@ -1225,6 +1389,79 @@ public class DatabaseSeeder implements CommandLineRunner {
 			);
 		} catch (Exception e) {
 			log.warn("Non-destructive multi-condition allocation rule backfill skipped or completed: {}", e.getMessage());
+		}
+	}
+
+	private void seedDataCenterStageFieldConfigs() {
+		if (dataCenterStageFieldConfigRepository == null) {
+			return;
+		}
+		try {
+			// Stage 1: COLLECTED (studentPhone is the ONLY mandatory field)
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "studentPhone", "Student Phone Number", "Student Basic Information", true, true, true, 10);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "fullName", "Student Name", "Student Basic Information", false, true, true, 20);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "city", "City", "Student Basic Information", false, true, true, 30);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "state", "State", "Student Basic Information", false, true, true, 40);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "grade", "Grade", "Academic Information", false, true, true, 50);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "board", "Board", "Academic Information", false, true, true, 60);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "stream", "Stream", "Academic Information", false, true, true, 70);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "collectionSource", "Collection Source & Batch", "Source & Workflow Information", false, true, true, 80);
+
+			// Stage 2: VALIDATION (fullName, studentPhone, city, state, stream, board mandatory)
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "fullName", "Student Name", "Student Basic Information", true, true, true, 10);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "studentPhone", "Student Phone Number", "Student Basic Information", true, true, true, 20);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "parentGuardianPhone", "Parent/Guardian Phone", "Student Basic Information", false, true, true, 30);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "city", "City", "Student Basic Information", true, true, true, 40);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "state", "State", "Student Basic Information", true, true, true, 50);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "stream", "Stream", "Academic Information", true, true, true, 60);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "board", "Board", "Academic Information", true, true, true, 70);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "grade", "Grade", "Academic Information", false, true, true, 80);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "course", "Course", "Academic Information", false, true, true, 90);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "program", "Program", "Academic Information", false, true, true, 100);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "validationRemarks", "Validation Remarks", "Source & Workflow Information", false, true, true, 110);
+
+			// Stage 3: COMMUNITY (enrichment stage - all optional by default unless Admin marks mandatory)
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "fullName", "Student Name", "Student Basic Information", true, true, true, 10);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "studentPhone", "Student Phone Number", "Student Basic Information", true, true, false, 20);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "alternatePhoneNumber", "Alternate Phone", "Student Basic Information", false, true, true, 30);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "email", "Email Address", "Student Basic Information", false, true, true, 40);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "address", "Address", "Student Basic Information", false, true, true, 50);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "preferredLocation", "Preferred Study Location", "Student Basic Information", false, true, true, 60);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "personalDetails", "Personal Details", "Student Basic Information", false, true, true, 70);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "courseType", "Course Type", "Academic Information", false, true, true, 80);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "course", "Primary Course", "Academic Information", false, true, true, 90);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "interestedCourses", "Course Interests", "Academic Information", false, true, true, 100);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "program", "Program Interests", "Academic Information", false, true, true, 110);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "specialization", "Specialization", "Academic Information", false, true, true, 120);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "academicDetails", "Academic Session & Year", "Academic Information", false, true, true, 130);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "communityRemarks", "Community Remarks", "Source & Workflow Information", false, true, true, 140);
+		} catch (Exception e) {
+			log.warn("Non-destructive Data Center stage field config seed skipped or completed: {}", e.getMessage());
+		}
+	}
+
+	private void seedDcFieldConfig(
+			com.app.datadistribution.enums.DataCenterStage stage,
+			String fieldKey,
+			String fieldLabel,
+			String fieldGroup,
+			boolean mandatory,
+			boolean visible,
+			boolean editable,
+			int order) {
+		if (dataCenterStageFieldConfigRepository.findByStageAndFieldKeyAndIsDeletedFalse(stage, fieldKey).isEmpty()) {
+			com.app.datadistribution.entity.DataCenterStageFieldConfig cfg = com.app.datadistribution.entity.DataCenterStageFieldConfig.builder()
+					.stage(stage)
+					.fieldKey(fieldKey)
+					.fieldLabel(fieldLabel)
+					.fieldGroup(fieldGroup)
+					.mandatoryForCompletion(mandatory)
+					.visibleByDefault(visible)
+					.editableByDefault(editable)
+					.displayOrder(order)
+					.build();
+			cfg.setCreatedBy("SYSTEM");
+			dataCenterStageFieldConfigRepository.save(cfg);
 		}
 	}
 

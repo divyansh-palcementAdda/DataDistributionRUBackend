@@ -27,5 +27,6 @@ public enum PermissionEntity {
     PERMISSION,
     SYSTEM,
     INFO_PANEL,
-    REPORT
+    REPORT,
+    DATA_CENTER
 }
