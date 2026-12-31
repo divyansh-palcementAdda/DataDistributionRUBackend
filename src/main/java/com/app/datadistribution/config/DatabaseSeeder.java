@@ -83,9 +83,17 @@ public class DatabaseSeeder implements CommandLineRunner {
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private com.app.datadistribution.repository.DataCenterStageFieldConfigRepository dataCenterStageFieldConfigRepository;
 
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private com.app.datadistribution.repository.DataCenterStageDistributionConfigRepository dataCenterStageDistributionConfigRepository;
+
 	public void setDataCenterStageFieldConfigRepository(
 			com.app.datadistribution.repository.DataCenterStageFieldConfigRepository repo) {
 		this.dataCenterStageFieldConfigRepository = repo;
+	}
+
+	public void setDataCenterStageDistributionConfigRepository(
+			com.app.datadistribution.repository.DataCenterStageDistributionConfigRepository repo) {
+		this.dataCenterStageDistributionConfigRepository = repo;
 	}
 
 	@org.springframework.beans.factory.annotation.Value("${app.seed.default-superadmin-password:Admin@123}")
@@ -122,6 +130,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 		seedDashboardCards();
 		seedCrmSettings();
 		seedDataCenterStageFieldConfigs();
+		seedDataCenterDistributionConfigs();
 		log.info("Database seeding completed successfully!");
 	}
 
@@ -511,6 +520,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 						PermissionType.DC_FIELD_STREAM_WRITE.name(),
 						PermissionType.DC_FIELD_COLLECTION_SOURCE_READ.name(),
 						PermissionType.DC_FIELD_COLLECTION_SOURCE_WRITE.name(),
+						PermissionType.DROPDOWN_SOURCE_VIEW.name(),
 						PermissionType.DROPDOWN_GRADE_VIEW.name(),
 						PermissionType.DROPDOWN_BOARD_VIEW.name(),
 						PermissionType.DROPDOWN_STREAM_VIEW.name(),
@@ -553,6 +563,8 @@ public class DatabaseSeeder implements CommandLineRunner {
 						PermissionType.DC_FIELD_BOARD_WRITE.name(),
 						PermissionType.DC_FIELD_STREAM_READ.name(),
 						PermissionType.DC_FIELD_STREAM_WRITE.name(),
+						PermissionType.DC_FIELD_SCHOOL_READ.name(),
+						PermissionType.DC_FIELD_SCHOOL_WRITE.name(),
 						PermissionType.DC_FIELD_COURSE_TYPE_READ.name(),
 						PermissionType.DC_FIELD_COURSE_TYPE_WRITE.name(),
 						PermissionType.DC_FIELD_COURSE_READ.name(),
@@ -612,6 +624,8 @@ public class DatabaseSeeder implements CommandLineRunner {
 						PermissionType.DC_FIELD_BOARD_WRITE.name(),
 						PermissionType.DC_FIELD_STREAM_READ.name(),
 						PermissionType.DC_FIELD_STREAM_WRITE.name(),
+						PermissionType.DC_FIELD_SCHOOL_READ.name(),
+						PermissionType.DC_FIELD_SCHOOL_WRITE.name(),
 						PermissionType.DC_FIELD_COURSE_TYPE_READ.name(),
 						PermissionType.DC_FIELD_COURSE_TYPE_WRITE.name(),
 						PermissionType.DC_FIELD_COURSE_READ.name(),
@@ -1397,28 +1411,29 @@ public class DatabaseSeeder implements CommandLineRunner {
 			return;
 		}
 		try {
-			// Stage 1: COLLECTED (studentPhone is the ONLY mandatory field)
+			// Stage 1: COLLECTED (studentPhone & collectionSource required; fullName & stream optional; compact collection view)
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "studentPhone", "Student Phone Number", "Student Basic Information", true, true, true, 10);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "fullName", "Student Name", "Student Basic Information", false, true, true, 20);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "city", "City", "Student Basic Information", false, true, true, 30);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "state", "State", "Student Basic Information", false, true, true, 40);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "grade", "Grade", "Academic Information", false, true, true, 50);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "board", "Board", "Academic Information", false, true, true, 60);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "stream", "Stream", "Academic Information", false, true, true, 70);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "collectionSource", "Collection Source & Batch", "Source & Workflow Information", false, true, true, 80);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "collectionSource", "Source", "Source & Workflow Information", true, true, true, 20);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "fullName", "Student Name", "Student Basic Information", false, true, true, 30);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "stream", "Stream", "Academic Information", false, true, true, 40);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "city", "City", "Student Basic Information", false, false, false, 50);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "state", "State", "Student Basic Information", false, false, false, 60);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "grade", "Grade", "Academic Information", false, false, false, 70);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COLLECTED, "board", "Board", "Academic Information", false, false, false, 80);
 
-			// Stage 2: VALIDATION (fullName, studentPhone, city, state, stream, board mandatory)
+			// Stage 2: VALIDATION (fullName, studentPhone, city, state, stream, board mandatory; school optional)
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "fullName", "Student Name", "Student Basic Information", true, true, true, 10);
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "studentPhone", "Student Phone Number", "Student Basic Information", true, true, true, 20);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "parentGuardianPhone", "Parent/Guardian Phone", "Student Basic Information", false, true, true, 30);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "city", "City", "Student Basic Information", true, true, true, 40);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "state", "State", "Student Basic Information", true, true, true, 50);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "stream", "Stream", "Academic Information", true, true, true, 60);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "board", "Board", "Academic Information", true, true, true, 70);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "grade", "Grade", "Academic Information", false, true, true, 80);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "course", "Course", "Academic Information", false, true, true, 90);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "program", "Program", "Academic Information", false, true, true, 100);
-			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "validationRemarks", "Validation Remarks", "Source & Workflow Information", false, true, true, 110);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "city", "City", "Student Basic Information", true, true, true, 30);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "state", "State", "Student Basic Information", true, true, true, 40);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "stream", "Stream", "Academic Information", true, true, true, 50);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "board", "Board", "Academic Information", true, true, true, 60);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "school", "School", "Academic Information", false, true, true, 70);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "parentGuardianPhone", "Parent/Guardian Phone", "Student Basic Information", false, false, false, 80);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "grade", "Grade", "Academic Information", false, false, false, 90);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "course", "Course", "Academic Information", false, false, false, 100);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "program", "Program", "Academic Information", false, false, false, 110);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.VALIDATION, "validationRemarks", "Validation Remarks", "Source & Workflow Information", false, true, true, 120);
 
 			// Stage 3: COMMUNITY (enrichment stage - all optional by default unless Admin marks mandatory)
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "fullName", "Student Name", "Student Basic Information", true, true, true, 10);
@@ -1433,6 +1448,7 @@ public class DatabaseSeeder implements CommandLineRunner {
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "interestedCourses", "Course Interests", "Academic Information", false, true, true, 100);
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "program", "Program Interests", "Academic Information", false, true, true, 110);
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "specialization", "Specialization", "Academic Information", false, true, true, 120);
+			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "school", "School", "Academic Information", false, true, true, 125);
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "academicDetails", "Academic Session & Year", "Academic Information", false, true, true, 130);
 			seedDcFieldConfig(com.app.datadistribution.enums.DataCenterStage.COMMUNITY, "communityRemarks", "Community Remarks", "Source & Workflow Information", false, true, true, 140);
 		} catch (Exception e) {
@@ -1462,6 +1478,32 @@ public class DatabaseSeeder implements CommandLineRunner {
 					.build();
 			cfg.setCreatedBy("SYSTEM");
 			dataCenterStageFieldConfigRepository.save(cfg);
+		}
+	}
+
+	private void seedDataCenterDistributionConfigs() {
+		if (dataCenterStageDistributionConfigRepository == null) {
+			return;
+		}
+		try {
+			for (com.app.datadistribution.enums.DataCenterStage stage : List.of(
+					com.app.datadistribution.enums.DataCenterStage.VALIDATION,
+					com.app.datadistribution.enums.DataCenterStage.COMMUNITY)) {
+				if (dataCenterStageDistributionConfigRepository.findByStageAndIsDeletedFalse(stage).isEmpty()) {
+					com.app.datadistribution.entity.DataCenterStageDistributionConfig cfg =
+							com.app.datadistribution.entity.DataCenterStageDistributionConfig.builder()
+									.stage(stage)
+									.enabled(false)
+									.maxActiveAssignments(50)
+									.roundRobinCursor(0)
+									.configVersion(1L)
+									.build();
+					cfg.setCreatedBy("SYSTEM");
+					dataCenterStageDistributionConfigRepository.save(cfg);
+				}
+			}
+		} catch (Exception e) {
+			log.warn("Non-destructive Data Center distribution config seed skipped or completed: {}", e.getMessage());
 		}
 	}
 

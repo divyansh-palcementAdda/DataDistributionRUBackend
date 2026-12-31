@@ -74,6 +74,9 @@ public class DataCenterRecordRequest {
     @Size(max = 150)
     private String specialization;
 
+    @Size(max = 200)
+    private String school;
+
     @Size(max = 100)
     private String studentCategory;
 
@@ -89,6 +92,8 @@ public class DataCenterRecordRequest {
     private String currentAcademicStatus;
 
     // Source / Workflow
+    private UUID sourceId;
+
     @Size(max = 150)
     private String collectionSource;
 

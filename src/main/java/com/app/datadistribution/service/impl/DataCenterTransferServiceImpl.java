@@ -66,13 +66,16 @@ public class DataCenterTransferServiceImpl {
         User actor = accessService.getCurrentUser();
         accessService.requirePermission(PermissionType.DATA_CENTER_TRANSFER_TO_LEADS);
 
-        if (request == null || request.getLeadSourceId() == null) {
-            throw new BadRequestException("Lead Source must be selected at transfer time.");
-        }
-
         DataCenterRecord record = recordRepository.findByIdForUpdate(recordId)
                 .or(() -> recordRepository.findByIdAndIsDeletedFalse(recordId))
                 .orElseThrow(() -> new ResourcesNotFoundException("Data Center record not found with id: " + recordId));
+
+        UUID effectiveSourceId = request != null && request.getLeadSourceId() != null
+                ? request.getLeadSourceId()
+                : (record.getSource() != null ? record.getSource().getId() : null);
+        if (effectiveSourceId == null) {
+            throw new BadRequestException("Lead Source must be selected at transfer time.");
+        }
 
         // Idempotency guard: repeated clicks return existing transfer metadata without creating duplicate leads
         if (record.isTransferredToLead() && record.getTransferredLeadId() != null) {
@@ -97,11 +100,12 @@ public class DataCenterTransferServiceImpl {
             throw new BadRequestException("Student full name is required before transferring to Leads CRM.");
         }
 
-        LeadSource leadSource = leadSourceRepository.findById(request.getLeadSourceId())
+        LeadSource leadSource = leadSourceRepository.findById(effectiveSourceId)
                 .filter(s -> !s.isDeleted() && s.isActive())
-                .orElseThrow(() -> new BadRequestException("Active Lead Source not found with id: " + request.getLeadSourceId()));
+                .orElseThrow(() -> new BadRequestException("Active Lead Source not found with id: " + effectiveSourceId));
 
-        LeadRequest leadRequest = buildCanonicalLeadRequest(record, leadSource, request);
+        LeadRequest leadRequest = buildCanonicalLeadRequest(record, leadSource,
+                request != null ? request : DataCenterTransferRequest.builder().leadSourceId(effectiveSourceId).build());
 
         LeadResponse leadResult;
         try {
@@ -218,7 +222,10 @@ public class DataCenterTransferServiceImpl {
         if (record.getValidationRemarks() != null && !record.getValidationRemarks().isBlank()) {
             remarksBuilder.append(" | Validation: ").append(record.getValidationRemarks());
         }
-        if (req.getRemarks() != null && !req.getRemarks().isBlank()) {
+        if (record.getSchool() != null && !record.getSchool().isBlank()) {
+            remarksBuilder.append(" | School: ").append(record.getSchool().trim());
+        }
+        if (req != null && req.getRemarks() != null && !req.getRemarks().isBlank()) {
             remarksBuilder.append(" | Transfer Note: ").append(req.getRemarks().trim());
         }
 

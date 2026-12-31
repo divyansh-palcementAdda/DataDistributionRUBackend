@@ -52,6 +52,7 @@ public class DataCenterRecordResponse {
     private MasterRef program;
     private List<MasterRef> programs;
     private String specialization;
+    private String school;
     private String studentCategory;
     private String academicSession;
     private String academicYear;
@@ -59,6 +60,7 @@ public class DataCenterRecordResponse {
     private String currentAcademicStatus;
 
     // Source & Ownership
+    private MasterRef source;
     private String collectionSource;
     private String originalImportSource;
     private String collectionCampaign;

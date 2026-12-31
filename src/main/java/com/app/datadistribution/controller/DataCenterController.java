@@ -30,11 +30,16 @@ import com.app.datadistribution.dto.datacenter.DataCenterBulkImportResponse;
 import com.app.datadistribution.dto.datacenter.DataCenterBulkUserPermissionOverrideRequest;
 import com.app.datadistribution.dto.datacenter.DataCenterCommunityCompletionRequest;
 import com.app.datadistribution.dto.datacenter.DataCenterDashboardStatsResponse;
+import com.app.datadistribution.dto.datacenter.DataCenterDistributionConfigRequest;
+import com.app.datadistribution.dto.datacenter.DataCenterDistributionConfigResponse;
+import com.app.datadistribution.dto.datacenter.DataCenterDistributionLogResponse;
 import com.app.datadistribution.dto.datacenter.DataCenterImportBatchResponse;
 import com.app.datadistribution.dto.datacenter.DataCenterRecordRequest;
 import com.app.datadistribution.dto.datacenter.DataCenterRecordResponse;
 import com.app.datadistribution.dto.datacenter.DataCenterStageFieldConfigDTO;
 import com.app.datadistribution.dto.datacenter.DataCenterStageHistoryResponse;
+import com.app.datadistribution.dto.datacenter.DataCenterStageUsersSummaryResponse;
+import com.app.datadistribution.dto.datacenter.DataCenterStageUsersUpdateRequest;
 import com.app.datadistribution.dto.datacenter.DataCenterTransferHistoryResponse;
 import com.app.datadistribution.dto.datacenter.DataCenterTransferRequest;
 import com.app.datadistribution.dto.datacenter.DataCenterTransferResponse;
@@ -48,6 +53,7 @@ import com.app.datadistribution.exception.BadRequestException;
 import com.app.datadistribution.exception.UnauthorizedException;
 import com.app.datadistribution.service.impl.DataCenterAccessService;
 import com.app.datadistribution.service.impl.DataCenterBulkUploadServiceImpl;
+import com.app.datadistribution.service.impl.DataCenterDistributionService;
 import com.app.datadistribution.service.impl.DataCenterRecordServiceImpl;
 import com.app.datadistribution.service.impl.DataCenterTransferServiceImpl;
 
@@ -66,6 +72,18 @@ public class DataCenterController {
     private final DataCenterRecordServiceImpl recordService;
     private final DataCenterBulkUploadServiceImpl bulkUploadService;
     private final DataCenterTransferServiceImpl transferService;
+    private final DataCenterDistributionService distributionService;
+
+    @GetMapping("/sources")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_DASHBOARD_VIEW', 'DATA_CENTER_VIEW_COLLECTED', 'DATA_CENTER_CREATE_COLLECTED', 'DATA_CENTER_UPDATE_COLLECTED', 'DATA_CENTER_BULK_UPLOAD', 'DATA_CENTER_VIEW_VALIDATION_QUEUE', 'DATA_CENTER_VIEW_COMMUNITY', 'DATA_CENTER_TRANSFER_TO_LEADS', 'DATA_CENTER_VIEW_ALL')")
+    @Operation(summary = "List active canonical Sources for Data Center forms")
+    public ResponseEntity<ApiResponse<List<DataCenterRecordResponse.MasterRef>>> getActiveSources()
+            throws UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Active sources retrieved successfully",
+                recordService.getActiveSourcesDropdown(),
+                HttpStatus.OK.value()));
+    }
 
     @GetMapping("/my-access")
     @PreAuthorize("isAuthenticated()")
@@ -506,6 +524,70 @@ public class DataCenterController {
         return ResponseEntity.ok(ApiResponse.success(
                 "Bulk user permission overrides updated successfully",
                 accessService.updateBulkUserPermissionOverrides(request),
+                HttpStatus.OK.value()));
+    }
+
+    // ==================== ROUND-ROBIN DISTRIBUTION, STAGE USERS & LOGS ====================
+
+    @GetMapping("/configuration/distribution/{stage}")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_MANAGE_DISTRIBUTION', 'DATA_CENTER_MANAGE_CONFIGURATION', 'DATA_CENTER_VIEW_ALL')")
+    @Operation(summary = "Get stage round-robin distribution configuration and active participants")
+    public ResponseEntity<ApiResponse<DataCenterDistributionConfigResponse>> getDistributionConfig(
+            @PathVariable DataCenterStage stage) throws BadRequestException, UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Distribution configuration retrieved successfully",
+                distributionService.getDistributionConfig(stage),
+                HttpStatus.OK.value()));
+    }
+
+    @PutMapping("/configuration/distribution/{stage}")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_MANAGE_DISTRIBUTION', 'DATA_CENTER_MANAGE_CONFIGURATION')")
+    @Operation(summary = "Update stage round-robin distribution configuration, workload limit, and participants")
+    public ResponseEntity<ApiResponse<DataCenterDistributionConfigResponse>> updateDistributionConfig(
+            @PathVariable DataCenterStage stage,
+            @Valid @RequestBody DataCenterDistributionConfigRequest request)
+            throws BadRequestException, UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Distribution configuration updated successfully",
+                distributionService.updateDistributionConfig(stage, request),
+                HttpStatus.OK.value()));
+    }
+
+    @GetMapping("/configuration/stage-users/{stage}")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_MANAGE_DISTRIBUTION', 'DATA_CENTER_MANAGE_FIELD_PERMISSIONS', 'DATA_CENTER_MANAGE_CONFIGURATION', 'DATA_CENTER_VIEW_ALL')")
+    @Operation(summary = "Get assigned users and automatic permission bundle for a Data Center stage")
+    public ResponseEntity<ApiResponse<DataCenterStageUsersSummaryResponse>> getStageUsersSummary(
+            @PathVariable DataCenterStage stage) throws BadRequestException, UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Stage users retrieved successfully",
+                distributionService.getStageUsersSummary(stage),
+                HttpStatus.OK.value()));
+    }
+
+    @PutMapping("/configuration/stage-users/{stage}")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_MANAGE_DISTRIBUTION', 'DATA_CENTER_MANAGE_FIELD_PERMISSIONS', 'DATA_CENTER_MANAGE_CONFIGURATION')")
+    @Operation(summary = "Update stage users and automatically synchronize stage-specific Data Center permissions")
+    public ResponseEntity<ApiResponse<DataCenterStageUsersSummaryResponse>> updateStageUsers(
+            @PathVariable DataCenterStage stage,
+            @Valid @RequestBody DataCenterStageUsersUpdateRequest request)
+            throws BadRequestException, UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Stage users and permissions synchronized successfully",
+                distributionService.updateStageUsers(stage, request.getUserIds()),
+                HttpStatus.OK.value()));
+    }
+
+    @GetMapping("/distribution-logs")
+    @PreAuthorize("hasAnyAuthority('DATA_CENTER_VIEW_DISTRIBUTION_LOGS', 'DATA_CENTER_MANAGE_DISTRIBUTION', 'DATA_CENTER_MANAGE_CONFIGURATION', 'DATA_CENTER_VIEW_ALL')")
+    @Operation(summary = "List Data Center round-robin distribution audit logs (Admin)")
+    public ResponseEntity<ApiResponse<PageResponseDTO<DataCenterDistributionLogResponse>>> getDistributionLogs(
+            @RequestParam(required = false) DataCenterStage stage,
+            @RequestParam(required = false) UUID recordId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) throws UnauthorizedException {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Distribution logs retrieved successfully",
+                distributionService.getDistributionLogs(stage, recordId, page, size),
                 HttpStatus.OK.value()));
     }
 }

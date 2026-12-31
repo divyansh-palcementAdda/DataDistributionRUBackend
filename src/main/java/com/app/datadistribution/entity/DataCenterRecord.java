@@ -157,6 +157,9 @@ public class DataCenterRecord extends BaseEntity {
     @Column(name = "specialization", length = 150)
     private String specialization;
 
+    @Column(name = "school", length = 200)
+    private String school;
+
     @Column(name = "student_category", length = 100)
     private String studentCategory;
 
@@ -173,6 +176,10 @@ public class DataCenterRecord extends BaseEntity {
     private String currentAcademicStatus;
 
     // Source & Ownership Metadata
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "source_id")
+    private LeadSource source;
+
     @Column(name = "collection_source", length = 150)
     private String collectionSource;
 

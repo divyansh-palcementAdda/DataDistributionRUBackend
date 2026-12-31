@@ -30,14 +30,14 @@ public interface DataCenterRecordRepository
 
     @Override
     @EntityGraph(attributePaths = {
-            "grade", "board", "stream", "courseType", "course", "program",
+            "grade", "board", "stream", "courseType", "course", "program", "source",
             "collectedByUser", "validatedByUser", "communityOwnerUser",
             "currentAssignedUser", "importBatch"
     })
     Page<DataCenterRecord> findAll(@Nullable Specification<DataCenterRecord> spec, Pageable pageable);
 
     @EntityGraph(attributePaths = {
-            "grade", "board", "stream", "courseType", "course", "program",
+            "grade", "board", "stream", "courseType", "course", "program", "source",
             "programs", "interestedCourses",
             "collectedByUser", "validatedByUser", "communityOwnerUser",
             "currentAssignedUser", "transferredByUser", "importBatch"
@@ -70,4 +70,18 @@ public interface DataCenterRecordRepository
 
     long countByCurrentStageAndCommunityStatusAndTransferredToLeadFalseAndIsDeletedFalse(
             DataCenterStage stage, DataCenterCommunityStatus status);
+
+    @Query("SELECT COUNT(r) FROM DataCenterRecord r "
+            + "WHERE r.isDeleted = false AND r.currentAssignedUser.id = :userId "
+            + "AND r.currentStage IN (com.app.datadistribution.enums.DataCenterStage.COLLECTED, com.app.datadistribution.enums.DataCenterStage.VALIDATION) "
+            + "AND r.validationStatus = com.app.datadistribution.enums.DataCenterValidationStatus.PENDING")
+    long countActiveValidationWorkloadByUserId(@Param("userId") UUID userId);
+
+    @Query("SELECT COUNT(r) FROM DataCenterRecord r "
+            + "WHERE r.isDeleted = false AND r.currentAssignedUser.id = :userId "
+            + "AND r.currentStage = com.app.datadistribution.enums.DataCenterStage.COMMUNITY "
+            + "AND r.validationStatus = com.app.datadistribution.enums.DataCenterValidationStatus.VALIDATED "
+            + "AND r.transferredToLead = false "
+            + "AND r.communityStatus IN (com.app.datadistribution.enums.DataCenterCommunityStatus.PENDING, com.app.datadistribution.enums.DataCenterCommunityStatus.IN_PROGRESS)")
+    long countActiveCommunityWorkloadByUserId(@Param("userId") UUID userId);
 }

@@ -472,6 +472,8 @@ public final class PermissionMetadataRegistry {
         reg(map, PermissionType.DATA_CENTER_EXPORT, PermissionEntity.DATA_CENTER, PermissionGroup.GENERAL_SYSTEM, PermissionOperationType.EXPORT, "Export Authorized Data Center Records");
         reg(map, PermissionType.DATA_CENTER_TRANSFER_TO_LEADS, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.EXECUTE, "Transfer Qualified Community Records to Leads CRM");
         reg(map, PermissionType.DATA_CENTER_MANAGE_CONFIGURATION, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.MANAGE, "Manage Data Center Stage & Mandatory Field Configuration");
+        reg(map, PermissionType.DATA_CENTER_MANAGE_DISTRIBUTION, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.MANAGE, "Manage Data Center Round-Robin Distribution & Stage Users");
+        reg(map, PermissionType.DATA_CENTER_VIEW_DISTRIBUTION_LOGS, PermissionEntity.DATA_CENTER, PermissionGroup.SYSTEM_CONFIG, PermissionOperationType.VIEW, "View Data Center Distribution Attempt Logs");
 
         // ==========================================
         // DATA CENTER FIELD-LEVEL PERMISSIONS (DATA_CENTER_FIELD)
@@ -528,6 +530,8 @@ public final class PermissionMetadataRegistry {
                 "followUp", "Contact & Follow-up Dates", "Source & Workflow Information", 240, "last contacted and next follow-up dates");
         registerDataCenterField(map, PermissionType.DC_FIELD_AUDIT_INFO_READ, null,
                 "auditInfo", "Ownership & Audit Metadata", "Source & Workflow Information", 250, "collector, validator, community owner, and audit metadata");
+        registerDataCenterField(map, PermissionType.DC_FIELD_SCHOOL_READ, PermissionType.DC_FIELD_SCHOOL_WRITE,
+                "school", "School", "Academic Information", 145, "student school name");
 
         return map;
     }

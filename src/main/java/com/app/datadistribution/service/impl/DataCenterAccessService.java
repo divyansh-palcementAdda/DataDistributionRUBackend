@@ -190,35 +190,39 @@ public class DataCenterAccessService {
         boolean canViewCommunity = authorities.contains(PermissionType.DATA_CENTER_VIEW_COMMUNITY.name());
 
         if (stage == DataCenterStage.COLLECTED) {
-            if (canViewValidation) {
+            boolean ownsCollected = canViewCollected
+                    && record.getCollectedByUser() != null
+                    && record.getCollectedByUser().getId().equals(currentUser.getId());
+            boolean assignedValidator = canViewValidation
+                    && record.getCurrentAssignedUser() != null
+                    && record.getCurrentAssignedUser().getId().equals(currentUser.getId());
+            if (ownsCollected || assignedValidator) {
                 return;
             }
-            if (canViewCollected) {
-                boolean ownsRecord = (record.getCollectedByUser() != null
-                        && record.getCollectedByUser().getId().equals(currentUser.getId()))
-                        || (record.getCurrentAssignedUser() != null
-                        && record.getCurrentAssignedUser().getId().equals(currentUser.getId()));
-                if (ownsRecord) {
-                    return;
-                }
-                throw new UnauthorizedException("You can only view Collected records you collected or are assigned to.");
+            if (canViewCollected || canViewValidation) {
+                throw new UnauthorizedException("You can only view Collected/Validation records collected by or assigned to you.");
             }
             throw new UnauthorizedException("Community users are not authorized to view raw Collected records.");
         }
 
         if (stage == DataCenterStage.VALIDATION) {
-            if (canViewValidation) {
+            if (canViewValidation
+                    && record.getCurrentAssignedUser() != null
+                    && record.getCurrentAssignedUser().getId().equals(currentUser.getId())) {
                 return;
             }
-            throw new UnauthorizedException("You are not authorized to view Validation-stage records.");
+            throw new UnauthorizedException("You are only authorized to view Validation-stage records assigned to you.");
         }
 
         if (stage == DataCenterStage.COMMUNITY) {
-            if (canViewCommunity && record.getValidationStatus() == DataCenterValidationStatus.VALIDATED
-                    && record.getCommunityStatus() != DataCenterCommunityStatus.NOT_STARTED) {
+            if (canViewCommunity
+                    && record.getValidationStatus() == DataCenterValidationStatus.VALIDATED
+                    && record.getCommunityStatus() != DataCenterCommunityStatus.NOT_STARTED
+                    && record.getCurrentAssignedUser() != null
+                    && record.getCurrentAssignedUser().getId().equals(currentUser.getId())) {
                 return;
             }
-            throw new UnauthorizedException("You are not authorized to view Community-stage student records.");
+            throw new UnauthorizedException("You are only authorized to view Community-stage student records assigned to you.");
         }
 
         throw new UnauthorizedException("Access denied to Data Center record.");

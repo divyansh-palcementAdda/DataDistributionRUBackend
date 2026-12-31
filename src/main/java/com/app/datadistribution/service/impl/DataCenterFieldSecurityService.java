@@ -56,6 +56,7 @@ public class DataCenterFieldSecurityService {
         m.put("grade", PermissionType.DC_FIELD_GRADE_READ);
         m.put("board", PermissionType.DC_FIELD_BOARD_READ);
         m.put("stream", PermissionType.DC_FIELD_STREAM_READ);
+        m.put("school", PermissionType.DC_FIELD_SCHOOL_READ);
         m.put("courseType", PermissionType.DC_FIELD_COURSE_TYPE_READ);
         m.put("course", PermissionType.DC_FIELD_COURSE_READ);
         m.put("interestedCourses", PermissionType.DC_FIELD_INTERESTED_COURSES_READ);
@@ -86,6 +87,7 @@ public class DataCenterFieldSecurityService {
         m.put("grade", PermissionType.DC_FIELD_GRADE_WRITE);
         m.put("board", PermissionType.DC_FIELD_BOARD_WRITE);
         m.put("stream", PermissionType.DC_FIELD_STREAM_WRITE);
+        m.put("school", PermissionType.DC_FIELD_SCHOOL_WRITE);
         m.put("courseType", PermissionType.DC_FIELD_COURSE_TYPE_WRITE);
         m.put("course", PermissionType.DC_FIELD_COURSE_WRITE);
         m.put("interestedCourses", PermissionType.DC_FIELD_INTERESTED_COURSES_WRITE);
@@ -150,6 +152,7 @@ public class DataCenterFieldSecurityService {
         if (!canRead("grade", authorities, stageCfg)) response.setGrade(null);
         if (!canRead("board", authorities, stageCfg)) response.setBoard(null);
         if (!canRead("stream", authorities, stageCfg)) response.setStream(null);
+        if (!canRead("school", authorities, stageCfg)) response.setSchool(null);
         if (!canRead("courseType", authorities, stageCfg)) response.setCourseType(null);
         if (!canRead("course", authorities, stageCfg)) response.setCourse(null);
         if (!canRead("interestedCourses", authorities, stageCfg)) response.setInterestedCourses(null);
@@ -166,6 +169,7 @@ public class DataCenterFieldSecurityService {
         }
 
         if (!canRead("collectionSource", authorities, stageCfg)) {
+            response.setSource(null);
             response.setCollectionSource(null);
             response.setOriginalImportSource(null);
             response.setCollectionCampaign(null);
@@ -283,16 +287,20 @@ public class DataCenterFieldSecurityService {
         if (req.getSpecialization() != null && isDifferent(existing.getSpecialization(), req.getSpecialization())) {
             requireWrite("specialization", "Specialization", authorities, stageCfg);
         }
+        if (req.getSchool() != null && isDifferent(existing.getSchool(), req.getSchool())) {
+            requireWrite("school", "School", authorities, stageCfg);
+        }
         if ((req.getAcademicSession() != null && isDifferent(existing.getAcademicSession(), req.getAcademicSession()))
                 || (req.getAcademicYear() != null && isDifferent(existing.getAcademicYear(), req.getAcademicYear()))
                 || (req.getPassingYear() != null && !Objects.equals(existing.getPassingYear(), req.getPassingYear()))
                 || (req.getCurrentAcademicStatus() != null && isDifferent(existing.getCurrentAcademicStatus(), req.getCurrentAcademicStatus()))) {
             requireWrite("academicDetails", "Academic Details", authorities, stageCfg);
         }
-        if ((req.getCollectionSource() != null && isDifferent(existing.getCollectionSource(), req.getCollectionSource()))
+        if ((req.getSourceId() != null && !Objects.equals(existing.getSource() != null ? existing.getSource().getId() : null, req.getSourceId()))
+                || (req.getCollectionSource() != null && isDifferent(existing.getCollectionSource(), req.getCollectionSource()))
                 || (req.getCollectionCampaign() != null && isDifferent(existing.getCollectionCampaign(), req.getCollectionCampaign()))
                 || (req.getSourceRemarks() != null && isDifferent(existing.getSourceRemarks(), req.getSourceRemarks()))) {
-            requireWrite("collectionSource", "Collection Source", authorities, stageCfg);
+            requireWrite("collectionSource", "Source", authorities, stageCfg);
         }
         if ((req.getValidationRemarks() != null && isDifferent(existing.getValidationRemarks(), req.getValidationRemarks()))
                 || (req.getRejectionReason() != null && isDifferent(existing.getRejectionReason(), req.getRejectionReason()))) {
@@ -352,30 +360,40 @@ public class DataCenterFieldSecurityService {
         if (r == null || key == null) return false;
         return switch (key) {
             case "fullName" -> hasText(r.getFullName());
-            case "studentPhone" -> hasText(r.getStudentPhone()) && hasText(r.getNormalizedPhone());
-            case "parentGuardianPhone" -> hasText(r.getParentGuardianPhone());
-            case "alternatePhoneNumber" -> hasText(r.getAlternatePhoneNumber());
-            case "email" -> hasText(r.getEmail());
+            case "studentPhone" -> hasValidPhone(r.getStudentPhone()) && hasValidPhone(r.getNormalizedPhone());
+            case "parentGuardianPhone" -> hasValidPhone(r.getParentGuardianPhone());
+            case "alternatePhoneNumber" -> hasValidPhone(r.getAlternatePhoneNumber());
+            case "email" -> hasText(r.getEmail()) && r.getEmail().contains("@");
             case "city" -> hasText(r.getCity());
             case "state" -> hasText(r.getState());
             case "country" -> hasText(r.getCountry());
             case "address" -> hasText(r.getAddress());
             case "preferredLocation" -> hasText(r.getPreferredStudyState()) && hasText(r.getPreferredStudyCity());
             case "personalDetails" -> r.getDateOfBirth() != null || hasText(r.getGender()) || hasText(r.getStudentCategory());
-            case "grade" -> r.getGrade() != null;
-            case "board" -> r.getBoard() != null;
-            case "stream" -> r.getStream() != null;
-            case "courseType" -> r.getCourseType() != null;
-            case "course" -> r.getCourse() != null;
+            case "grade" -> r.getGrade() != null && !r.getGrade().isDeleted();
+            case "board" -> r.getBoard() != null && !r.getBoard().isDeleted();
+            case "stream" -> r.getStream() != null && !r.getStream().isDeleted();
+            case "courseType" -> r.getCourseType() != null && !r.getCourseType().isDeleted();
+            case "course" -> r.getCourse() != null && !r.getCourse().isDeleted();
             case "interestedCourses" -> r.getInterestedCourses() != null && !r.getInterestedCourses().isEmpty();
-            case "program" -> r.getProgram() != null || (r.getPrograms() != null && !r.getPrograms().isEmpty());
+            case "program" -> (r.getProgram() != null && !r.getProgram().isDeleted())
+                    || (r.getPrograms() != null && !r.getPrograms().isEmpty());
             case "specialization" -> hasText(r.getSpecialization());
-            case "academicDetails" -> hasText(r.getAcademicSession()) || hasText(r.getAcademicYear()) || r.getPassingYear() != null;
-            case "collectionSource" -> hasText(r.getCollectionSource());
+            case "school" -> hasText(r.getSchool());
+            case "academicDetails" -> hasText(r.getAcademicSession()) || hasText(r.getAcademicYear())
+                    || r.getPassingYear() != null || hasText(r.getStudentCategory());
+            case "collectionSource" -> (r.getSource() != null && !r.getSource().isDeleted()) || hasText(r.getCollectionSource());
             case "validationRemarks" -> hasText(r.getValidationRemarks());
             case "communityRemarks" -> hasText(r.getCommunityRemarks());
+            case "followUp" -> r.getNextFollowUpDate() != null || r.getLastContactedAt() != null;
             default -> true;
         };
+    }
+
+    private boolean hasValidPhone(String phone) {
+        if (!hasText(phone)) return false;
+        String digits = phone.replaceAll("[^0-9]", "");
+        return digits.length() >= 10;
     }
 
     private String toFriendlyFieldName(String key) {
@@ -387,6 +405,8 @@ public class DataCenterFieldSecurityService {
             case "email" -> "Email";
             case "city" -> "City";
             case "state" -> "State";
+            case "country" -> "Country";
+            case "address" -> "Address";
             case "board" -> "Board";
             case "stream" -> "Stream";
             case "grade" -> "Grade";
@@ -395,7 +415,14 @@ public class DataCenterFieldSecurityService {
             case "courseType" -> "Course Type";
             case "interestedCourses" -> "Interested Courses";
             case "preferredLocation" -> "Preferred Study Location";
+            case "personalDetails" -> "Personal Details";
+            case "specialization" -> "Specialization";
+            case "school" -> "School";
+            case "academicDetails" -> "Academic Details";
+            case "collectionSource" -> "Source";
+            case "validationRemarks" -> "Validation Remarks";
             case "communityRemarks" -> "Community Remarks";
+            case "followUp" -> "Follow-up Date";
             default -> key;
         };
     }

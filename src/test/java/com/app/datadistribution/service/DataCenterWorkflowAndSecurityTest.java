@@ -41,6 +41,8 @@ import com.app.datadistribution.exception.UnauthorizedException;
 import com.app.datadistribution.repository.*;
 import com.app.datadistribution.service.impl.*;
 import com.app.datadistribution.service.interfaces.ILeadService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -54,6 +56,9 @@ class DataCenterWorkflowAndSecurityTest {
     @Mock private DataCenterTransferHistoryRepository transferHistoryRepository;
     @Mock private DataCenterStageFieldConfigRepository stageFieldConfigRepository;
     @Mock private DataCenterUserPermissionRepository userPermissionRepository;
+    @Mock private DataCenterStageDistributionConfigRepository distributionConfigRepository;
+    @Mock private DataCenterStageParticipantRepository participantRepository;
+    @Mock private DataCenterDistributionLogRepository distributionLogRepository;
     @Mock private LeadRepository leadRepository;
     @Mock private LeadStatusHistoryRepository leadStatusHistoryRepository;
     @Mock private UserRepository userRepository;
@@ -68,6 +73,7 @@ class DataCenterWorkflowAndSecurityTest {
 
     private DataCenterAccessService accessService;
     private DataCenterFieldSecurityService fieldSecurityService;
+    private DataCenterDistributionService distributionService;
     private DataCenterRecordServiceImpl recordService;
     private DataCenterBulkUploadServiceImpl bulkUploadService;
     private DataCenterTransferServiceImpl transferService;
@@ -77,7 +83,9 @@ class DataCenterWorkflowAndSecurityTest {
     private User collectorUser;
     private User collectorUser2;
     private User validatorUser;
+    private User validatorUser2;
     private User communityUser;
+    private User communityUser2;
     private User adminUser;
     private Grade grade12;
     private Board cbseBoard;
@@ -86,6 +94,7 @@ class DataCenterWorkflowAndSecurityTest {
     private Course btechCourse;
     private Program soetProgram;
     private LeadSource metaSource;
+    private LeadSource inactiveSource;
 
     private Map<UUID, DataCenterRecord> recordStore;
     private List<DataCenterStageHistory> stageHistories;
@@ -93,6 +102,9 @@ class DataCenterWorkflowAndSecurityTest {
     private List<DataCenterTransferHistory> transferHistories;
     private List<DataCenterUserPermission> userOverrides;
     private Map<UUID, DataCenterImportBatch> batchStore;
+    private Map<DataCenterStage, DataCenterStageDistributionConfig> distConfigStore;
+    private List<DataCenterStageParticipant> participantStore;
+    private List<DataCenterDistributionLog> distLogStore;
 
     @BeforeEach
     void setUp() {
@@ -102,6 +114,9 @@ class DataCenterWorkflowAndSecurityTest {
         transferHistories = new ArrayList<>();
         userOverrides = new ArrayList<>();
         batchStore = new LinkedHashMap<>();
+        distConfigStore = new EnumMap<>(DataCenterStage.class);
+        participantStore = new ArrayList<>();
+        distLogStore = new ArrayList<>();
 
         locationService = new LocationServiceImpl();
         deduplicationService = new LeadDeduplicationServiceImpl(leadRepository, leadStatusHistoryRepository);
@@ -109,16 +124,25 @@ class DataCenterWorkflowAndSecurityTest {
         accessService = new DataCenterAccessService(userRepository, stageFieldConfigRepository, userPermissionRepository);
         accessService.setFieldSecurityService(fieldSecurityService);
 
+        distributionService = new DataCenterDistributionService(
+                distributionConfigRepository, participantRepository, distributionLogRepository,
+                recordRepository, assignmentRepository, auditHistoryRepository,
+                userPermissionRepository, userRepository, accessService);
+
         recordService = new DataCenterRecordServiceImpl(
                 recordRepository, stageHistoryRepository, auditHistoryRepository, assignmentRepository,
                 stageFieldConfigRepository, accessService, fieldSecurityService, deduplicationService,
                 locationService, gradeRepository, boardRepository, streamRepository,
                 courseTypeRepository, courseRepository, programRepository, userRepository);
+        recordService.setLeadSourceRepository(leadSourceRepository);
+        recordService.setDistributionService(distributionService);
 
         bulkUploadService = new DataCenterBulkUploadServiceImpl(
                 recordRepository, batchRepository, accessService, recordService, deduplicationService,
                 locationService, gradeRepository, boardRepository, streamRepository,
                 courseTypeRepository, courseRepository, programRepository);
+        bulkUploadService.setLeadSourceRepository(leadSourceRepository);
+        bulkUploadService.setDistributionService(distributionService);
 
         transferService = new DataCenterTransferServiceImpl(
                 recordRepository, transferHistoryRepository, leadSourceRepository, accessService, recordService, leadService);
@@ -129,8 +153,12 @@ class DataCenterWorkflowAndSecurityTest {
         collectorUser2.setId(UUID.randomUUID());
         validatorUser = User.builder().username("validator1").firstName("Val").lastName("One").email("v1@ru.in").active(true).build();
         validatorUser.setId(UUID.randomUUID());
+        validatorUser2 = User.builder().username("validator2").firstName("Val").lastName("Two").email("v2@ru.in").active(true).build();
+        validatorUser2.setId(UUID.randomUUID());
         communityUser = User.builder().username("community1").firstName("Com").lastName("One").email("m1@ru.in").active(true).build();
         communityUser.setId(UUID.randomUUID());
+        communityUser2 = User.builder().username("community2").firstName("Com").lastName("Two").email("m2@ru.in").active(true).build();
+        communityUser2.setId(UUID.randomUUID());
         adminUser = User.builder().username("admin1").firstName("Admin").lastName("User").email("a1@ru.in").active(true).build();
         adminUser.setId(UUID.randomUUID());
 
@@ -148,19 +176,19 @@ class DataCenterWorkflowAndSecurityTest {
         soetProgram.setId(UUID.randomUUID());
         metaSource = LeadSource.builder().name("Meta Ads").code("META_ADS").active(true).build();
         metaSource.setId(UUID.randomUUID());
+        inactiveSource = LeadSource.builder().name("Old Expo").code("OLD_EXPO").active(false).build();
+        inactiveSource.setId(UUID.randomUUID());
 
-        for (User u : List.of(collectorUser, collectorUser2, validatorUser, communityUser, adminUser)) {
+        List<User> allUsersList = List.of(collectorUser, collectorUser2, validatorUser, validatorUser2, communityUser, communityUser2, adminUser);
+        for (User u : allUsersList) {
             when(userRepository.findByUsername(u.getUsername())).thenReturn(Optional.of(u));
             when(userRepository.findById(u.getId())).thenReturn(Optional.of(u));
         }
-        when(userRepository.findAllNonDeletedWithRoles())
-                .thenReturn(List.of(collectorUser, collectorUser2, validatorUser, communityUser, adminUser));
+        when(userRepository.findAllNonDeletedWithRoles()).thenReturn(allUsersList);
         when(userRepository.findAllById(anyCollection())).thenAnswer(inv -> {
             @SuppressWarnings("unchecked")
             Collection<UUID> ids = inv.getArgument(0);
-            return List.of(collectorUser, collectorUser2, validatorUser, communityUser, adminUser).stream()
-                    .filter(u -> ids.contains(u.getId()))
-                    .toList();
+            return allUsersList.stream().filter(u -> ids.contains(u.getId())).toList();
         });
         when(gradeRepository.findById(grade12.getId())).thenReturn(Optional.of(grade12));
         when(gradeRepository.findAll()).thenReturn(List.of(grade12));
@@ -175,6 +203,94 @@ class DataCenterWorkflowAndSecurityTest {
         when(programRepository.findById(soetProgram.getId())).thenReturn(Optional.of(soetProgram));
         when(programRepository.findByIsDeletedFalseOrderByNameAsc()).thenReturn(List.of(soetProgram));
         when(leadSourceRepository.findById(metaSource.getId())).thenReturn(Optional.of(metaSource));
+        when(leadSourceRepository.findById(inactiveSource.getId())).thenReturn(Optional.of(inactiveSource));
+        when(leadSourceRepository.findAll()).thenReturn(List.of(metaSource, inactiveSource));
+        when(leadSourceRepository.findByNameIgnoreCaseAndIsDeletedFalse(anyString())).thenAnswer(inv -> {
+            String n = inv.getArgument(0);
+            return List.of(metaSource, inactiveSource).stream()
+                    .filter(s -> !s.isDeleted() && n.equalsIgnoreCase(s.getName()))
+                    .findFirst();
+        });
+        when(leadSourceRepository.findByCodeIgnoreCaseAndIsDeletedFalse(anyString())).thenAnswer(inv -> {
+            String c = inv.getArgument(0);
+            return List.of(metaSource, inactiveSource).stream()
+                    .filter(s -> !s.isDeleted() && c.equalsIgnoreCase(s.getCode()))
+                    .findFirst();
+        });
+
+        when(recordRepository.countActiveValidationWorkloadByUserId(any(UUID.class))).thenAnswer(inv -> {
+            UUID uid = inv.getArgument(0);
+            return recordStore.values().stream()
+                    .filter(r -> !r.isDeleted()
+                            && r.getCurrentAssignedUser() != null
+                            && uid.equals(r.getCurrentAssignedUser().getId())
+                            && (r.getCurrentStage() == DataCenterStage.COLLECTED || r.getCurrentStage() == DataCenterStage.VALIDATION)
+                            && r.getValidationStatus() == DataCenterValidationStatus.PENDING)
+                    .count();
+        });
+        when(recordRepository.countActiveCommunityWorkloadByUserId(any(UUID.class))).thenAnswer(inv -> {
+            UUID uid = inv.getArgument(0);
+            return recordStore.values().stream()
+                    .filter(r -> !r.isDeleted()
+                            && r.getCurrentAssignedUser() != null
+                            && uid.equals(r.getCurrentAssignedUser().getId())
+                            && r.getCurrentStage() == DataCenterStage.COMMUNITY
+                            && r.getValidationStatus() == DataCenterValidationStatus.VALIDATED
+                            && !r.isTransferredToLead()
+                            && (r.getCommunityStatus() == DataCenterCommunityStatus.PENDING
+                                || r.getCommunityStatus() == DataCenterCommunityStatus.IN_PROGRESS))
+                    .count();
+        });
+
+        when(distributionConfigRepository.findByStageForUpdate(any(DataCenterStage.class)))
+                .thenAnswer(inv -> Optional.ofNullable(distConfigStore.get(inv.getArgument(0))).filter(c -> !c.isDeleted()));
+        when(distributionConfigRepository.findByStageAndIsDeletedFalse(any(DataCenterStage.class)))
+                .thenAnswer(inv -> Optional.ofNullable(distConfigStore.get(inv.getArgument(0))).filter(c -> !c.isDeleted()));
+        when(distributionConfigRepository.save(any(DataCenterStageDistributionConfig.class))).thenAnswer(inv -> persistDistConfig(inv.getArgument(0)));
+        when(distributionConfigRepository.saveAndFlush(any(DataCenterStageDistributionConfig.class))).thenAnswer(inv -> persistDistConfig(inv.getArgument(0)));
+
+        when(participantRepository.findByStageAndIsDeletedFalseOrderBySortOrderAscCreatedAtAsc(any(DataCenterStage.class)))
+                .thenAnswer(inv -> {
+                    DataCenterStage st = inv.getArgument(0);
+                    return participantStore.stream()
+                            .filter(p -> !p.isDeleted() && p.getStage() == st)
+                            .sorted(Comparator.comparingInt(p -> p.getSortOrder() != null ? p.getSortOrder() : 0))
+                            .toList();
+                });
+        when(participantRepository.findByUserIdAndIsDeletedFalse(any(UUID.class))).thenAnswer(inv -> {
+            UUID uid = inv.getArgument(0);
+            return participantStore.stream()
+                    .filter(p -> !p.isDeleted() && p.getUser() != null && uid.equals(p.getUser().getId()))
+                    .toList();
+        });
+        when(participantRepository.findByStageAndUserId(any(DataCenterStage.class), any(UUID.class))).thenAnswer(inv -> {
+            DataCenterStage st = inv.getArgument(0);
+            UUID uid = inv.getArgument(1);
+            return participantStore.stream()
+                    .filter(p -> p.getStage() == st && p.getUser() != null && uid.equals(p.getUser().getId()))
+                    .findFirst();
+        });
+        when(participantRepository.save(any(DataCenterStageParticipant.class))).thenAnswer(inv -> {
+            DataCenterStageParticipant p = inv.getArgument(0);
+            if (p.getId() == null) p.setId(UUID.randomUUID());
+            participantStore.removeIf(x -> x.getId().equals(p.getId()));
+            participantStore.add(p);
+            return p;
+        });
+
+        when(distributionLogRepository.save(any(DataCenterDistributionLog.class))).thenAnswer(inv -> {
+            DataCenterDistributionLog l = inv.getArgument(0);
+            if (l.getId() == null) l.setId(UUID.randomUUID());
+            distLogStore.add(l);
+            return l;
+        });
+        when(distributionLogRepository.findByIsDeletedFalseOrderByAttemptTimestampDesc(any(Pageable.class)))
+                .thenAnswer(inv -> new PageImpl<>(distLogStore));
+        when(distributionLogRepository.findByStageAndIsDeletedFalseOrderByAttemptTimestampDesc(any(DataCenterStage.class), any(Pageable.class)))
+                .thenAnswer(inv -> {
+                    DataCenterStage st = inv.getArgument(0);
+                    return new PageImpl<>(distLogStore.stream().filter(l -> l.getStage() == st).toList());
+                });
 
         when(recordRepository.save(any(DataCenterRecord.class))).thenAnswer(inv -> persistRecord(inv.getArgument(0)));
         when(recordRepository.saveAndFlush(any(DataCenterRecord.class))).thenAnswer(inv -> persistRecord(inv.getArgument(0)));
@@ -259,6 +375,14 @@ class DataCenterWorkflowAndSecurityTest {
                             .filter(o -> !o.isDeleted() && uid.equals(o.getUser().getId()) && pname.equalsIgnoreCase(o.getPermissionName()))
                             .findFirst();
                 });
+        when(userPermissionRepository.findByUserIdAndPermissionNameIgnoreCase(any(UUID.class), anyString()))
+                .thenAnswer(inv -> {
+                    UUID uid = inv.getArgument(0);
+                    String pname = inv.getArgument(1);
+                    return userOverrides.stream()
+                            .filter(o -> uid.equals(o.getUser().getId()) && pname.equalsIgnoreCase(o.getPermissionName()))
+                            .findFirst();
+                });
         when(userPermissionRepository.save(any(DataCenterUserPermission.class))).thenAnswer(inv -> {
             DataCenterUserPermission ov = inv.getArgument(0);
             if (ov.getId() == null) ov.setId(UUID.randomUUID());
@@ -289,6 +413,12 @@ class DataCenterWorkflowAndSecurityTest {
         if (r.getId() == null) r.setId(UUID.randomUUID());
         recordStore.put(r.getId(), r);
         return r;
+    }
+
+    private DataCenterStageDistributionConfig persistDistConfig(DataCenterStageDistributionConfig c) {
+        if (c.getId() == null) c.setId(UUID.randomUUID());
+        distConfigStore.put(c.getStage(), c);
+        return c;
     }
 
     private void authenticateAs(User user, String... perms) {
@@ -351,6 +481,8 @@ class DataCenterWorkflowAndSecurityTest {
                 PermissionType.DC_FIELD_BOARD_WRITE.name(),
                 PermissionType.DC_FIELD_STREAM_READ.name(),
                 PermissionType.DC_FIELD_STREAM_WRITE.name(),
+                PermissionType.DC_FIELD_SCHOOL_READ.name(),
+                PermissionType.DC_FIELD_SCHOOL_WRITE.name(),
                 PermissionType.DC_FIELD_VALIDATION_REMARKS_READ.name(),
                 PermissionType.DC_FIELD_VALIDATION_REMARKS_WRITE.name());
     }
@@ -394,26 +526,38 @@ class DataCenterWorkflowAndSecurityTest {
     void testCollectionCreateValidationAndNormalizedDuplicates() throws Exception {
         authenticateAsCollector(collectorUser);
 
-        // Phone-only record accepted cleanly with no name/city/state/academic fields
+        // Phone-only + mandatory active Source record accepted cleanly
         DataCenterRecordResponse phoneOnly = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
                 .studentPhone("9876543210")
-                .collectionSource("Campus Fair")
+                .sourceId(metaSource.getId())
                 .build());
         assertEquals(DataCenterStage.COLLECTED, phoneOnly.getCurrentStage());
         assertEquals("9876543210", phoneOnly.getNormalizedPhone());
+        assertEquals("Meta Ads", phoneOnly.getCollectionSource());
+        assertNotNull(phoneOnly.getSource());
         assertNull(phoneOnly.getFullName());
+
+        // Missing Source rejected
+        assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
+                DataCenterRecordRequest.builder().studentPhone("9876543299").build()));
+
+        // Inactive or non-existent Source rejected
+        assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
+                DataCenterRecordRequest.builder().studentPhone("9876543299").sourceId(inactiveSource.getId()).build()));
+        assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
+                DataCenterRecordRequest.builder().studentPhone("9876543299").collectionSource("Non Existent Source").build()));
 
         // Missing phone rejected
         assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
-                DataCenterRecordRequest.builder().fullName("No Phone").build()));
+                DataCenterRecordRequest.builder().fullName("No Phone").sourceId(metaSource.getId()).build()));
 
         // Invalid phone rejected
         assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
-                DataCenterRecordRequest.builder().studentPhone("12345").build()));
+                DataCenterRecordRequest.builder().studentPhone("12345").sourceId(metaSource.getId()).build()));
 
         // Duplicate normalized phone (+91 prefix) rejected
         assertThrows(BadRequestException.class, () -> recordService.createCollectedRecord(
-                DataCenterRecordRequest.builder().studentPhone("+91 98765-43210").build()));
+                DataCenterRecordRequest.builder().studentPhone("+91 98765-43210").sourceId(metaSource.getId()).build()));
 
         // No Leads created during Data Center Collection
         verify(leadService, never()).create(any());
@@ -426,37 +570,39 @@ class DataCenterWorkflowAndSecurityTest {
         authenticateAsCollector(collectorUser);
 
         // Existing record to trigger DB duplicate check
-        recordService.createCollectedRecord(DataCenterRecordRequest.builder().studentPhone("9999900000").build());
+        recordService.createCollectedRecord(DataCenterRecordRequest.builder()
+                .studentPhone("9999900000").sourceId(metaSource.getId()).build());
 
         byte[] xlsxBytes;
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("Sheet1");
             Row h = sheet.createRow(0);
             h.createCell(0).setCellValue("Student Phone Number");
-            h.createCell(1).setCellValue("Student Name");
-            h.createCell(2).setCellValue("City");
-            h.createCell(3).setCellValue("State");
+            h.createCell(1).setCellValue("Source");
+            h.createCell(2).setCellValue("Student Name");
+            h.createCell(3).setCellValue("Stream");
 
-            // Row 2: Phone-only valid
+            // Row 2: Phone-only + active Source valid
             Row r1 = sheet.createRow(1);
             r1.createCell(0).setCellValue("9811111111");
+            r1.createCell(1).setCellValue("Meta Ads");
 
-            // Row 3: Partial valid with valid State/City
+            // Row 3: Partial valid with active Source & Stream
             Row r2 = sheet.createRow(2);
             r2.createCell(0).setCellValue("+91 9822222222");
-            r2.createCell(1).setCellValue("Rahul Sharma");
-            r2.createCell(2).setCellValue("Indore");
-            r2.createCell(3).setCellValue("Madhya Pradesh");
+            r2.createCell(1).setCellValue("META_ADS");
+            r2.createCell(2).setCellValue("Rahul Sharma");
+            r2.createCell(3).setCellValue("Science");
 
             // Row 4: Duplicate existing normalized phone
             Row r3 = sheet.createRow(3);
             r3.createCell(0).setCellValue("09999900000");
+            r3.createCell(1).setCellValue("Meta Ads");
 
-            // Row 5: Invalid City/State mismatch
+            // Row 5: Invalid/unmatched Source rejected with row-level error
             Row r4 = sheet.createRow(4);
             r4.createCell(0).setCellValue("9833333333");
-            r4.createCell(2).setCellValue("Mumbai");
-            r4.createCell(3).setCellValue("Madhya Pradesh");
+            r4.createCell(1).setCellValue("Invalid Unknown Source");
 
             wb.write(out);
             xlsxBytes = out.toByteArray();
@@ -472,11 +618,23 @@ class DataCenterWorkflowAndSecurityTest {
         assertEquals(1, preview.getDuplicateRows());
         assertEquals(1, preview.getFailedRows());
 
-        DataCenterBulkImportResponse executed = bulkUploadService.executeBulkUpload(file, "School Drive", "Camp-A", null);
+        DataCenterBulkImportResponse executed = bulkUploadService.executeBulkUpload(file, null, "Camp-A", null);
         assertNotNull(executed.getBatchId());
         assertEquals(2, executed.getAcceptedRows());
         assertEquals(1, executed.getDuplicateRows());
         assertEquals(1, executed.getFailedRows());
+
+        // Verify downloaded template contains strictly 4 stage-1 columns
+        byte[] tpl = bulkUploadService.downloadTemplate();
+        assertTrue(tpl.length > 100);
+        try (XSSFWorkbook tplWb = new XSSFWorkbook(new java.io.ByteArrayInputStream(tpl))) {
+            Row hdr = tplWb.getSheetAt(0).getRow(0);
+            assertEquals(4, hdr.getLastCellNum());
+            assertEquals("Student Phone Number *", hdr.getCell(0).getStringCellValue());
+            assertEquals("Source *", hdr.getCell(1).getStringCellValue());
+            assertEquals("Student Name", hdr.getCell(2).getStringCellValue());
+            assertEquals("Stream", hdr.getCell(3).getStringCellValue());
+        }
 
         // Download error CSV includes both duplicate and validation error
         String errorCsv = bulkUploadService.exportBatchErrorsCsv(executed.getBatchId());
@@ -493,9 +651,12 @@ class DataCenterWorkflowAndSecurityTest {
     @DisplayName("Validation Stage: mandatory fields, State/City sync, parent->student phone audit, VALIDATED/WRONG_NUMBER/BAD")
     void testValidationStageMandatoryFieldsPhoneSwapAndOutcomes() throws Exception {
         authenticateAsCollector(collectorUser);
+        // Assign collected records to validatorUser to simulate Validator ownership
         DataCenterRecordResponse recResp = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
                 .studentPhone("9876500001")
+                .sourceId(metaSource.getId())
                 .build());
+        recordStore.get(recResp.getId()).setCurrentAssignedUser(validatorUser);
 
         authenticateAsValidator();
 
@@ -543,8 +704,12 @@ class DataCenterWorkflowAndSecurityTest {
 
         // WRONG_NUMBER and BAD preserve record without deleting
         authenticateAsCollector(collectorUser);
-        DataCenterRecordResponse rec2 = recordService.createCollectedRecord(DataCenterRecordRequest.builder().studentPhone("9876500002").build());
-        DataCenterRecordResponse rec3 = recordService.createCollectedRecord(DataCenterRecordRequest.builder().studentPhone("9876500003").build());
+        DataCenterRecordResponse rec2 = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
+                .studentPhone("9876500002").sourceId(metaSource.getId()).build());
+        DataCenterRecordResponse rec3 = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
+                .studentPhone("9876500003").sourceId(metaSource.getId()).build());
+        recordStore.get(rec2.getId()).setCurrentAssignedUser(validatorUser);
+        recordStore.get(rec3.getId()).setCurrentAssignedUser(validatorUser);
 
         authenticateAsValidator();
         recordService.applyValidationOutcome(rec2.getId(), DataCenterValidationDecisionRequest.builder()
@@ -570,7 +735,7 @@ class DataCenterWorkflowAndSecurityTest {
         DataCenterRecordResponse created = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
                 .studentPhone("9777700001")
                 .fullName("Ananya Singh")
-                .collectionSource("Seminar")
+                .sourceId(metaSource.getId())
                 .build());
         DataCenterRecord rec = recordStore.get(created.getId());
         rec.setValidationRemarks("Internal validation call note");
@@ -596,7 +761,8 @@ class DataCenterWorkflowAndSecurityTest {
         authenticateAsCommunity();
         assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(rec.getId()));
 
-        // Move record to COMMUNITY stage via validator
+        // Assign to validatorUser and move record to COMMUNITY stage via validator
+        rec.setCurrentAssignedUser(validatorUser);
         authenticateAsValidator();
         recordService.applyValidationOutcome(rec.getId(), DataCenterValidationDecisionRequest.builder()
                 .outcome(DataCenterValidationStatus.VALIDATED)
@@ -609,6 +775,9 @@ class DataCenterWorkflowAndSecurityTest {
                         .streamId(scienceStream.getId())
                         .build())
                 .build());
+
+        // Assign to communityUser for strict ownership isolation check
+        rec.setCurrentAssignedUser(communityUser);
 
         // Now Validator CANNOT access COMMUNITY record
         assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(rec.getId()));
@@ -649,7 +818,9 @@ class DataCenterWorkflowAndSecurityTest {
         authenticateAsCollector(collectorUser);
         DataCenterRecordResponse created = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
                 .studentPhone("9666600001")
+                .sourceId(metaSource.getId())
                 .build());
+        recordStore.get(created.getId()).setCurrentAssignedUser(validatorUser);
 
         authenticateAsValidator();
         recordService.applyValidationOutcome(created.getId(), DataCenterValidationDecisionRequest.builder()
@@ -664,6 +835,7 @@ class DataCenterWorkflowAndSecurityTest {
                         .build())
                 .build());
 
+        recordStore.get(created.getId()).setCurrentAssignedUser(communityUser);
         authenticateAsCommunity();
         DataCenterRecordResponse completed = recordService.markCommunityComplete(created.getId(),
                 DataCenterCommunityCompletionRequest.builder()
@@ -718,9 +890,9 @@ class DataCenterWorkflowAndSecurityTest {
     @Test
     @DisplayName("User permission summary and multi-user bulk GRANT_ALL / PARTIALLY_GRANTED / REVOKE_ALL workflow")
     void testUserPermissionSummaryAndBulkOverrides() throws Exception {
-        // Initially zero grants on users
+        // Initially zero grants on all 7 test users
         List<DataCenterUserAccessSummaryRow> initialSummary = accessService.getAllUsersPermissionSummary();
-        assertEquals(5, initialSummary.size());
+        assertEquals(7, initialSummary.size());
         assertTrue(initialSummary.stream().allMatch(row -> "NO_GRANTS".equals(row.getGrantStatus())));
 
         // Bulk GRANT_ALL for collector1 and collector2 simultaneously
@@ -761,5 +933,241 @@ class DataCenterWorkflowAndSecurityTest {
         assertEquals("PARTIALLY_GRANTED", valRow.getGrantStatus());
         assertEquals("NO_GRANTS", c2Revoked.getGrantStatus());
         assertEquals(0, c2Revoked.getEffectiveGrantedCount());
+    }
+
+    @Test
+    @DisplayName("Validation Stage Enforcement: rejects missing Name, Phone, State, City, Board, Stream, invalid City/State, or dynamic required field without transition")
+    void testValidationMandatoryFieldsIndividualEnforcement() throws Exception {
+        authenticateAsValidator();
+
+        List<DataCenterRecord> incompleteCases = List.of(
+                // 1. Missing Student Name
+                DataCenterRecord.builder().recordCode("DC-M1").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .studentPhone("9111110001").normalizedPhone("9111110001").state("Madhya Pradesh").city("Indore")
+                        .board(cbseBoard).stream(scienceStream).build(),
+                // 2. Missing / Invalid Phone (< 10 digits)
+                DataCenterRecord.builder().recordCode("DC-M2").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("12345").normalizedPhone("12345").state("Madhya Pradesh").city("Indore")
+                        .board(cbseBoard).stream(scienceStream).build(),
+                // 3. Missing State (City also omitted)
+                DataCenterRecord.builder().recordCode("DC-M3").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("9111110003").normalizedPhone("9111110003")
+                        .board(cbseBoard).stream(scienceStream).build(),
+                // 4. Missing City (State selected)
+                DataCenterRecord.builder().recordCode("DC-M4").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("9111110004").normalizedPhone("9111110004").state("Madhya Pradesh")
+                        .board(cbseBoard).stream(scienceStream).build(),
+                // 5. Missing Board
+                DataCenterRecord.builder().recordCode("DC-M5").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("9111110005").normalizedPhone("9111110005").state("Madhya Pradesh").city("Indore")
+                        .stream(scienceStream).build(),
+                // 6. Missing Stream
+                DataCenterRecord.builder().recordCode("DC-M6").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("9111110006").normalizedPhone("9111110006").state("Madhya Pradesh").city("Indore")
+                        .board(cbseBoard).build(),
+                // 7. Invalid City/State pair
+                DataCenterRecord.builder().recordCode("DC-M7").currentStage(DataCenterStage.VALIDATION)
+                        .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                        .fullName("Test Student").studentPhone("9111110007").normalizedPhone("9111110007").state("Madhya Pradesh").city("Jaipur")
+                        .board(cbseBoard).stream(scienceStream).build()
+        );
+
+        for (DataCenterRecord candidate : incompleteCases) {
+            candidate.setCurrentAssignedUser(validatorUser);
+            persistRecord(candidate);
+            BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                    recordService.applyValidationOutcome(candidate.getId(), DataCenterValidationDecisionRequest.builder()
+                            .outcome(DataCenterValidationStatus.VALIDATED)
+                            .build()));
+            assertNotNull(ex.getMessage());
+            assertEquals(DataCenterStage.VALIDATION, candidate.getCurrentStage(),
+                    "Incomplete record " + candidate.getRecordCode() + " must stay in VALIDATION");
+            assertEquals(DataCenterValidationStatus.PENDING, candidate.getValidationStatus());
+            assertNull(candidate.getValidatedAt());
+            assertTrue(stageHistories.stream().noneMatch(h -> candidate.getId().equals(h.getRecord().getId())));
+        }
+
+        // 8. Complete valid record succeeds cleanly (including optional School)
+        DataCenterRecord validRec = persistRecord(DataCenterRecord.builder()
+                .recordCode("DC-OK1").currentStage(DataCenterStage.COLLECTED)
+                .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                .currentAssignedUser(validatorUser)
+                .fullName("Valid Student").studentPhone("9111110099").normalizedPhone("9111110099")
+                .state("Madhya Pradesh").city("Indore").board(cbseBoard).stream(scienceStream)
+                .school("Delhi Public School").build());
+
+        DataCenterRecordResponse okResp = recordService.applyValidationOutcome(
+                validRec.getId(),
+                DataCenterValidationDecisionRequest.builder()
+                        .outcome(DataCenterValidationStatus.VALIDATED)
+                        .validationRemarks("All fields complete")
+                        .build());
+        assertEquals(DataCenterStage.COMMUNITY, okResp.getCurrentStage());
+        assertEquals(DataCenterValidationStatus.VALIDATED, okResp.getValidationStatus());
+        assertEquals("Delhi Public School", okResp.getSchool());
+    }
+
+    @Test
+    @DisplayName("Strict Record-Level Isolation: Validation and Community users access ONLY records assigned to them")
+    void testStrictUserIsolationForValidationAndCommunityUsers() throws Exception {
+        authenticateAsCollector(collectorUser);
+        DataCenterRecordResponse r1Resp = recordService.createCollectedRecord(DataCenterRecordRequest.builder()
+                .studentPhone("9555500001").sourceId(metaSource.getId()).build());
+        DataCenterRecord recAssignedV1 = recordStore.get(r1Resp.getId());
+        recAssignedV1.setCurrentAssignedUser(validatorUser);
+
+        DataCenterRecord unassignedVal = persistRecord(DataCenterRecord.builder()
+                .recordCode("DC-ISO-U").currentStage(DataCenterStage.VALIDATION)
+                .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                .studentPhone("9555500002").normalizedPhone("9555500002").currentAssignedUser(null).build());
+
+        DataCenterRecord assignedToV2 = persistRecord(DataCenterRecord.builder()
+                .recordCode("DC-ISO-V2").currentStage(DataCenterStage.VALIDATION)
+                .validationStatus(DataCenterValidationStatus.PENDING).communityStatus(DataCenterCommunityStatus.NOT_STARTED)
+                .studentPhone("9555500003").normalizedPhone("9555500003").currentAssignedUser(validatorUser2).build());
+
+        DataCenterRecord assignedToC2 = persistRecord(DataCenterRecord.builder()
+                .recordCode("DC-ISO-C2").currentStage(DataCenterStage.COMMUNITY)
+                .validationStatus(DataCenterValidationStatus.VALIDATED).communityStatus(DataCenterCommunityStatus.PENDING)
+                .studentPhone("9555500004").normalizedPhone("9555500004").currentAssignedUser(communityUser2).build());
+
+        // Validator1 CAN view r1 (assigned to validator1)
+        authenticateAsValidator();
+        assertDoesNotThrow(() -> recordService.getRecordById(recAssignedV1.getId()));
+        // Validator1 CANNOT view unassigned or validator2's or community's records
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(unassignedVal.getId()));
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(assignedToV2.getId()));
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(assignedToC2.getId()));
+
+        // Community1 CANNOT view unassigned, validation, collected, or community2's records
+        authenticateAsCommunity();
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(recAssignedV1.getId()));
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(assignedToV2.getId()));
+        assertThrows(UnauthorizedException.class, () -> recordService.getRecordById(assignedToC2.getId()));
+
+        // Admin VIEW_ALL CAN view all records across every stage
+        authenticateAsAdmin();
+        assertDoesNotThrow(() -> recordService.getRecordById(recAssignedV1.getId()));
+        assertDoesNotThrow(() -> recordService.getRecordById(unassignedVal.getId()));
+        assertDoesNotThrow(() -> recordService.getRecordById(assignedToC2.getId()));
+    }
+
+    @Test
+    @DisplayName("Round-Robin Distribution + Max Workload + Auto-Permissions + Logs across Validation & Community stages")
+    void testRoundRobinWorkloadAutoPermissionsAndLogs() throws Exception {
+        authenticateAsAdmin();
+
+        // 1. Configure VALIDATION round-robin with validatorUser & validatorUser2, maxActiveAssignments = 2
+        DataCenterDistributionConfigResponse valCfg = distributionService.updateDistributionConfig(
+                DataCenterStage.VALIDATION,
+                DataCenterDistributionConfigRequest.builder()
+                        .enabled(true)
+                        .maxActiveAssignments(2)
+                        .participants(List.of(
+                                DataCenterDistributionConfigRequest.ParticipantItem.builder()
+                                        .userId(validatorUser.getId()).sortOrder(0).active(true).build(),
+                                DataCenterDistributionConfigRequest.ParticipantItem.builder()
+                                        .userId(validatorUser2.getId()).sortOrder(1).active(true).build()
+                        ))
+                        .build());
+
+        assertTrue(valCfg.isEnabled());
+        assertEquals(2, valCfg.getParticipants().size());
+        // Automatic stage permission assignment must grant Validation perms without VIEW_ALL or LEAD_*
+        Set<String> v1Perms = accessService.getEffectivePermissionsForUser(validatorUser);
+        Set<String> v2Perms = accessService.getEffectivePermissionsForUser(validatorUser2);
+        assertTrue(v1Perms.contains(PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE.name()));
+        assertTrue(v2Perms.contains(PermissionType.DATA_CENTER_MARK_VALIDATED.name()));
+        assertFalse(v1Perms.contains(PermissionType.DATA_CENTER_VIEW_ALL.name()));
+        assertFalse(v1Perms.contains(PermissionType.LEAD_READ.name()));
+
+        // 2. Configure COMMUNITY round-robin independently with communityUser & communityUser2, maxActiveAssignments = 1
+        distributionService.updateDistributionConfig(
+                DataCenterStage.COMMUNITY,
+                DataCenterDistributionConfigRequest.builder()
+                        .enabled(true)
+                        .maxActiveAssignments(1)
+                        .participants(List.of(
+                                DataCenterDistributionConfigRequest.ParticipantItem.builder()
+                                        .userId(communityUser.getId()).sortOrder(0).active(true).build(),
+                                DataCenterDistributionConfigRequest.ParticipantItem.builder()
+                                        .userId(communityUser2.getId()).sortOrder(1).active(true).build()
+                        ))
+                        .build());
+
+        Set<String> c1Perms = accessService.getEffectivePermissionsForUser(communityUser);
+        assertTrue(c1Perms.contains(PermissionType.DATA_CENTER_VIEW_COMMUNITY.name()));
+        assertFalse(c1Perms.contains(PermissionType.DATA_CENTER_VIEW_ALL.name()));
+
+        // 3. Collector creates 5 records -> V1 (1/2), V2 (1/2), V1 (2/2), V2 (2/2), 5th unassigned (both at max 2/2)
+        authenticateAsCollector(collectorUser);
+        List<DataCenterRecordResponse> createdList = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            createdList.add(recordService.createCollectedRecord(DataCenterRecordRequest.builder()
+                    .studentPhone("944440000" + i)
+                    .sourceId(metaSource.getId())
+                    .build()));
+        }
+
+        assertEquals(validatorUser.getId(), recordStore.get(createdList.get(0).getId()).getCurrentAssignedUser().getId());
+        assertEquals(validatorUser2.getId(), recordStore.get(createdList.get(1).getId()).getCurrentAssignedUser().getId());
+        assertEquals(validatorUser.getId(), recordStore.get(createdList.get(2).getId()).getCurrentAssignedUser().getId());
+        assertEquals(validatorUser2.getId(), recordStore.get(createdList.get(3).getId()).getCurrentAssignedUser().getId());
+        assertNull(recordStore.get(createdList.get(4).getId()).getCurrentAssignedUser(),
+                "5th record must stay unassigned when all participants reach max workload 2");
+
+        // Verify distribution logs recorded 4 ASSIGNED and 1 UNASSIGNED with skip reasons
+        authenticateAsAdmin();
+        PageResponseDTO<DataCenterDistributionLogResponse> valLogs =
+                distributionService.getDistributionLogs(DataCenterStage.VALIDATION, null, 0, 20);
+        assertEquals(5, valLogs.getTotalElements());
+        assertEquals(4, valLogs.getContent().stream().filter(l -> "ASSIGNED".equals(l.getResult())).count());
+        assertTrue(valLogs.getContent().stream().anyMatch(l ->
+                "UNASSIGNED".equals(l.getResult()) && l.getSkippedUsersJson().contains("MAX_WORKLOAD_REACHED")));
+
+        // 4. Validator1 validates record 1 -> frees V1 validation workload & distributes to Community1!
+        authenticateAs(validatorUser, v1Perms.toArray(new String[0]));
+        recordService.applyValidationOutcome(
+                createdList.get(0).getId(),
+                DataCenterValidationDecisionRequest.builder()
+                        .outcome(DataCenterValidationStatus.VALIDATED)
+                        .updates(DataCenterRecordRequest.builder()
+                                .fullName("Student 1").studentPhone("9444400001")
+                                .state("Madhya Pradesh").city("Indore")
+                                .boardId(cbseBoard.getId()).streamId(scienceStream.getId())
+                                .school("St Paul School").build())
+                        .build());
+        DataCenterRecord stored1 = recordStore.get(createdList.get(0).getId());
+        assertEquals(communityUser.getId(), stored1.getCurrentAssignedUser().getId());
+        assertEquals("St Paul School", stored1.getSchool());
+        assertEquals(1, recordRepository.countActiveValidationWorkloadByUserId(validatorUser.getId()));
+
+        // Validator2 validates record 2 -> distributes to Community2!
+        authenticateAs(validatorUser2, v2Perms.toArray(new String[0]));
+        recordService.applyValidationOutcome(
+                createdList.get(1).getId(),
+                DataCenterValidationDecisionRequest.builder()
+                        .outcome(DataCenterValidationStatus.VALIDATED)
+                        .updates(DataCenterRecordRequest.builder()
+                                .fullName("Student 2").studentPhone("9444400002")
+                                .state("Madhya Pradesh").city("Indore")
+                                .boardId(cbseBoard.getId()).streamId(scienceStream.getId()).build())
+                        .build());
+        assertEquals(communityUser2.getId(), recordStore.get(createdList.get(1).getId()).getCurrentAssignedUser().getId());
+
+        // 5. Removing validatorUser2 from VALIDATION safely revokes unused Validation auto-permissions
+        authenticateAsAdmin();
+        DataCenterStageUsersSummaryResponse afterRemove = distributionService.updateStageUsers(
+                DataCenterStage.VALIDATION, List.of(validatorUser.getId()));
+        assertEquals(1, afterRemove.getAssignedUsers().size());
+        Set<String> v2PermsAfterRemove = accessService.getEffectivePermissionsForUser(validatorUser2);
+        assertFalse(v2PermsAfterRemove.contains(PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE.name()),
+                "Unused auto-granted stage permission must be revoked upon participant removal");
     }
 }

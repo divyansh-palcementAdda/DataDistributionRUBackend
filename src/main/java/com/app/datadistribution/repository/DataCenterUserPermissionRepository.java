@@ -18,4 +18,7 @@ public interface DataCenterUserPermissionRepository extends JpaRepository<DataCe
 
     Optional<DataCenterUserPermission> findByUserIdAndPermissionNameIgnoreCaseAndIsDeletedFalse(
             UUID userId, String permissionName);
+
+    Optional<DataCenterUserPermission> findByUserIdAndPermissionNameIgnoreCase(
+            UUID userId, String permissionName);
 }

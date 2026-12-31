@@ -26,6 +26,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,7 @@ import com.app.datadistribution.entity.CourseType;
 import com.app.datadistribution.entity.DataCenterImportBatch;
 import com.app.datadistribution.entity.DataCenterRecord;
 import com.app.datadistribution.entity.Grade;
+import com.app.datadistribution.entity.LeadSource;
 import com.app.datadistribution.entity.Program;
 import com.app.datadistribution.entity.Stream;
 import com.app.datadistribution.entity.User;
@@ -64,6 +66,7 @@ import com.app.datadistribution.repository.CourseTypeRepository;
 import com.app.datadistribution.repository.DataCenterImportBatchRepository;
 import com.app.datadistribution.repository.DataCenterRecordRepository;
 import com.app.datadistribution.repository.GradeRepository;
+import com.app.datadistribution.repository.LeadSourceRepository;
 import com.app.datadistribution.repository.ProgramRepository;
 import com.app.datadistribution.repository.StreamRepository;
 import com.app.datadistribution.service.interfaces.ILeadDeduplicationService;
@@ -93,6 +96,62 @@ public class DataCenterBulkUploadServiceImpl {
     private final CourseTypeRepository courseTypeRepository;
     private final CourseRepository courseRepository;
     private final ProgramRepository programRepository;
+
+    @Autowired(required = false)
+    private LeadSourceRepository leadSourceRepository;
+
+    @Autowired(required = false)
+    private DataCenterDistributionService distributionService;
+
+    public void setLeadSourceRepository(LeadSourceRepository leadSourceRepository) {
+        this.leadSourceRepository = leadSourceRepository;
+    }
+
+    public void setDistributionService(DataCenterDistributionService distributionService) {
+        this.distributionService = distributionService;
+    }
+
+    /**
+     * Strict 4-column Collected Data Excel upload template matching Stage 1 collection form.
+     */
+    public static final List<BulkUploadFieldDefinition> TEMPLATE_DEFINITIONS = List.of(
+            BulkUploadFieldDefinition.builder()
+                    .headerName("Student Phone Number")
+                    .fieldKey("studentPhone")
+                    .required(true)
+                    .dataType("Phone")
+                    .sampleValue("9876543210")
+                    .aliases(Set.of("phone", "phone number", "mobile", "mobile number", "contact", "contact number", "student phone", "whatsapp"))
+                    .description("Mandatory student phone number (10 digits normalized)")
+                    .build(),
+            BulkUploadFieldDefinition.builder()
+                    .headerName("Source")
+                    .fieldKey("collectionSource")
+                    .required(true)
+                    .dataType("Master")
+                    .sampleValue("Website")
+                    .aliases(Set.of("collection source", "lead source", "source name", "source code", "original import source"))
+                    .description("Mandatory active Source name or code matching Source master")
+                    .build(),
+            BulkUploadFieldDefinition.builder()
+                    .headerName("Student Name")
+                    .fieldKey("fullName")
+                    .required(false)
+                    .dataType("Text")
+                    .sampleValue("Rahul Sharma")
+                    .aliases(Set.of("name", "full name", "candidate name", "student full name"))
+                    .description("Optional at collection stage")
+                    .build(),
+            BulkUploadFieldDefinition.builder()
+                    .headerName("Stream")
+                    .fieldKey("stream")
+                    .required(false)
+                    .dataType("Master")
+                    .sampleValue("Science")
+                    .aliases(Set.of("academic stream"))
+                    .description("Optional academic stream matching Stream master")
+                    .build()
+    );
 
     public static final List<BulkUploadFieldDefinition> FIELD_DEFINITIONS = List.of(
             BulkUploadFieldDefinition.builder()
@@ -221,12 +280,12 @@ public class DataCenterBulkUploadServiceImpl {
                     .sampleValue("Computer Science")
                     .build(),
             BulkUploadFieldDefinition.builder()
-                    .headerName("Collection Source")
+                    .headerName("Source")
                     .fieldKey("collectionSource")
-                    .required(false)
-                    .dataType("Text")
-                    .sampleValue("School Seminar")
-                    .aliases(Set.of("source", "original import source", "camp"))
+                    .required(true)
+                    .dataType("Master")
+                    .sampleValue("Website")
+                    .aliases(Set.of("collection source", "lead source", "source name", "source code", "original import source", "camp"))
                     .build(),
             BulkUploadFieldDefinition.builder()
                     .headerName("Campaign")
@@ -259,22 +318,43 @@ public class DataCenterBulkUploadServiceImpl {
 
             Row header = sheet.createRow(0);
             Row sample = sheet.createRow(1);
-            for (int i = 0; i < FIELD_DEFINITIONS.size(); i++) {
-                BulkUploadFieldDefinition def = FIELD_DEFINITIONS.get(i);
+            String firstActiveSource = "Website";
+            if (leadSourceRepository != null) {
+                firstActiveSource = leadSourceRepository.findAll().stream()
+                        .filter(s -> s != null && !s.isDeleted() && s.isActive() && hasText(s.getName()))
+                        .sorted((a, b) -> a.getName().compareToIgnoreCase(b.getName()))
+                        .map(LeadSource::getName)
+                        .findFirst()
+                        .orElse("Website");
+            }
+            for (int i = 0; i < TEMPLATE_DEFINITIONS.size(); i++) {
+                BulkUploadFieldDefinition def = TEMPLATE_DEFINITIONS.get(i);
                 Cell c = header.createCell(i);
                 c.setCellValue(def.getHeaderName() + (def.isRequired() ? " *" : ""));
                 c.setCellStyle(headerStyle);
 
                 Cell s = sample.createCell(i);
-                s.setCellValue(def.getSampleValue() != null ? def.getSampleValue() : "");
+                String sampleVal = "collectionSource".equals(def.getFieldKey()) ? firstActiveSource : def.getSampleValue();
+                s.setCellValue(sampleVal != null ? sampleVal : "");
                 sheet.autoSizeColumn(i);
             }
 
             Sheet guide = workbook.createSheet("Instructions");
             guide.createRow(0).createCell(0).setCellValue("Data Center Bulk Collection Instructions");
-            guide.createRow(1).createCell(0).setCellValue("1. Only 'Student Phone Number' is mandatory. Phone-only, partial, or full Excel uploads are supported.");
-            guide.createRow(2).createCell(0).setCellValue("2. All uploaded records enter STAGE 1 (COLLECTED) only and do NOT create CRM Leads automatically.");
-            guide.createRow(3).createCell(0).setCellValue("3. Duplicate normalized phone numbers are automatically flagged and skipped without creating duplicates.");
+            guide.createRow(1).createCell(0).setCellValue("1. Required columns: 'Student Phone Number *' and 'Source *'. 'Student Name' and 'Stream' are optional.");
+            guide.createRow(2).createCell(0).setCellValue("2. 'Source' must match an active Source in DDS Source Master (invalid/inactive sources are rejected per row).");
+            guide.createRow(3).createCell(0).setCellValue("3. All uploaded records enter STAGE 1 (COLLECTED) and are auto-distributed if Validation round-robin is enabled.");
+            guide.createRow(4).createCell(0).setCellValue("4. Duplicate normalized phone numbers are automatically flagged and skipped without creating duplicates.");
+            if (leadSourceRepository != null) {
+                List<String> activeSources = leadSourceRepository.findAll().stream()
+                        .filter(s -> s != null && !s.isDeleted() && s.isActive() && hasText(s.getName()))
+                        .map(LeadSource::getName)
+                        .sorted(String::compareToIgnoreCase)
+                        .toList();
+                if (!activeSources.isEmpty()) {
+                    guide.createRow(6).createCell(0).setCellValue("Active Sources: " + String.join(", ", activeSources));
+                }
+            }
             guide.autoSizeColumn(0);
 
             workbook.write(out);
@@ -417,6 +497,7 @@ public class DataCenterBulkUploadServiceImpl {
         Map<String, CourseType> courseTypeCache = buildCourseTypeLookup();
         Map<String, Course> courseCache = buildCourseLookup();
         Map<String, Program> programCache = buildProgramLookup();
+        Map<String, LeadSource> leadSourceCache = buildLeadSourceLookup();
 
         List<DataCenterBulkImportResponse.RowIssue> errors = new ArrayList<>();
         List<DataCenterBulkImportResponse.DuplicateMatch> duplicates = new ArrayList<>();
@@ -453,6 +534,10 @@ public class DataCenterBulkUploadServiceImpl {
             if (phoneCol == null) {
                 throw new BadRequestException("Missing required column mapping for 'Student Phone Number'.");
             }
+            Integer sourceCol = fieldToCol.get("collectionSource");
+            if (sourceCol == null && !hasText(collectionSource)) {
+                throw new BadRequestException("Missing required column mapping for 'Source'. Please map a Source column or select a default active Source.");
+            }
 
             List<ParsedRow> parsedRows = new ArrayList<>();
             Set<String> allNormPhones = new HashSet<>();
@@ -467,6 +552,28 @@ public class DataCenterBulkUploadServiceImpl {
                 String fullName = readMapped(row, fieldToCol, "fullName");
                 String city = readMapped(row, fieldToCol, "city");
                 String state = readMapped(row, fieldToCol, "state");
+                String rowSource = readMapped(row, fieldToCol, "collectionSource");
+                String effectiveSourceRaw = hasText(rowSource) ? rowSource : trimOrNull(collectionSource);
+
+                LeadSource resolvedSource = lookupLeadSource(leadSourceCache, effectiveSourceRaw);
+                if (!hasText(effectiveSourceRaw) || resolvedSource == null) {
+                    failedRows++;
+                    String reason = !hasText(effectiveSourceRaw)
+                            ? "Source is mandatory for every row."
+                            : "Invalid or inactive Source: '" + effectiveSourceRaw + "'. Must match an active Source master.";
+                    errors.add(DataCenterBulkImportResponse.RowIssue.builder()
+                            .rowNumber(r + 1)
+                            .studentPhone(rawPhone)
+                            .studentName(fullName)
+                            .reason(reason)
+                            .build());
+                    if (previewOnly && previewRows.size() < 200) {
+                        previewRows.add(DataCenterBulkImportResponse.PreviewRow.builder()
+                                .rowNumber(r + 1).studentPhone(rawPhone).fullName(fullName)
+                                .city(city).state(state).status("ERROR").message(reason).build());
+                    }
+                    continue;
+                }
 
                 String normPhone = deduplicationService.normalizePhone(rawPhone);
                 if (!hasText(rawPhone) || !hasText(normPhone) || normPhone.length() < 10) {
@@ -514,7 +621,7 @@ public class DataCenterBulkUploadServiceImpl {
                 }
 
                 allNormPhones.add(normPhone);
-                parsedRows.add(new ParsedRow(r + 1, row, rawPhone.trim(), normPhone, fullName, city, state));
+                parsedRows.add(new ParsedRow(r + 1, row, rawPhone.trim(), normPhone, fullName, city, state, resolvedSource));
             }
 
             Map<String, DataCenterRecord> existingByPhone = new HashMap<>();
@@ -573,8 +680,6 @@ public class DataCenterBulkUploadServiceImpl {
                 Course course = lookup(courseCache, readMapped(pr.row, fieldToCol, "course"));
                 Program program = lookup(programCache, readMapped(pr.row, fieldToCol, "program"));
 
-                String rowSource = readMapped(pr.row, fieldToCol, "collectionSource");
-                String effectiveSource = hasText(rowSource) ? rowSource : trimOrNull(collectionSource);
                 String rowCampaign = readMapped(pr.row, fieldToCol, "collectionCampaign");
                 String effectiveCampaign = hasText(rowCampaign) ? rowCampaign : trimOrNull(collectionCampaign);
 
@@ -599,14 +704,15 @@ public class DataCenterBulkUploadServiceImpl {
                         .course(course)
                         .program(program)
                         .specialization(readMapped(pr.row, fieldToCol, "specialization"))
-                        .collectionSource(effectiveSource)
-                        .originalImportSource(effectiveSource)
+                        .source(pr.resolvedSource)
+                        .collectionSource(pr.resolvedSource.getName())
+                        .originalImportSource(pr.resolvedSource.getName())
                         .collectionCampaign(effectiveCampaign)
                         .sourceRemarks(readMapped(pr.row, fieldToCol, "sourceRemarks"))
                         .importBatch(savedBatch)
                         .collectedByUser(currentUser)
                         .collectedAt(now)
-                        .currentAssignedUser(currentUser)
+                        .currentAssignedUser(null)
                         .currentStage(DataCenterStage.COLLECTED)
                         .validationStatus(DataCenterValidationStatus.PENDING)
                         .communityStatus(DataCenterCommunityStatus.NOT_STARTED)
@@ -625,6 +731,9 @@ public class DataCenterBulkUploadServiceImpl {
                         "Bulk Excel Import", "Batch " + batchCode, currentUser);
                 recordService.recordAudit(savedRec, DataCenterAuditActionType.BULK_IMPORTED, currentUser, null,
                         "Imported in batch " + batchCode + " (Row " + pr.rowNum + ")");
+                if (distributionService != null) {
+                    distributionService.distributeForValidationIfEnabled(savedRec, "BULK_IMPORT", currentUser);
+                }
             }
         } catch (BadRequestException ex) {
             throw ex;
@@ -800,6 +909,33 @@ public class DataCenterBulkUploadServiceImpl {
         return m;
     }
 
+    private Map<String, LeadSource> buildLeadSourceLookup() {
+        Map<String, LeadSource> m = new HashMap<>();
+        if (leadSourceRepository == null) {
+            return m;
+        }
+        for (LeadSource ls : leadSourceRepository.findAll()) {
+            if (ls != null && !ls.isDeleted() && ls.isActive()) {
+                if (hasText(ls.getName())) {
+                    m.put(ls.getName().trim().toLowerCase(Locale.ROOT), ls);
+                    m.put(normKey(ls.getName()), ls);
+                }
+                if (hasText(ls.getCode())) {
+                    m.put(ls.getCode().trim().toLowerCase(Locale.ROOT), ls);
+                    m.put(normKey(ls.getCode()), ls);
+                }
+            }
+        }
+        return m;
+    }
+
+    private LeadSource lookupLeadSource(Map<String, LeadSource> map, String raw) {
+        if (!hasText(raw)) return null;
+        LeadSource exact = map.get(raw.trim().toLowerCase(Locale.ROOT));
+        if (exact != null) return exact;
+        return map.get(normKey(raw));
+    }
+
     private <T> T lookup(Map<String, T> map, String raw) {
         if (!hasText(raw)) return null;
         return map.get(normKey(raw));
@@ -832,5 +968,5 @@ public class DataCenterBulkUploadServiceImpl {
         return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
 
-    private record ParsedRow(int rowNum, Row row, String rawPhone, String normPhone, String fullName, String city, String state) {}
+    private record ParsedRow(int rowNum, Row row, String rawPhone, String normPhone, String fullName, String city, String state, LeadSource resolvedSource) {}
 }

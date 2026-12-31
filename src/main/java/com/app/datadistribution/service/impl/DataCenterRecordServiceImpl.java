@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -40,6 +41,7 @@ import com.app.datadistribution.entity.DataCenterRecordAssignment;
 import com.app.datadistribution.entity.DataCenterStageFieldConfig;
 import com.app.datadistribution.entity.DataCenterStageHistory;
 import com.app.datadistribution.entity.Grade;
+import com.app.datadistribution.entity.LeadSource;
 import com.app.datadistribution.entity.Program;
 import com.app.datadistribution.entity.Stream;
 import com.app.datadistribution.entity.User;
@@ -61,6 +63,7 @@ import com.app.datadistribution.repository.DataCenterRecordRepository;
 import com.app.datadistribution.repository.DataCenterStageFieldConfigRepository;
 import com.app.datadistribution.repository.DataCenterStageHistoryRepository;
 import com.app.datadistribution.repository.GradeRepository;
+import com.app.datadistribution.repository.LeadSourceRepository;
 import com.app.datadistribution.repository.ProgramRepository;
 import com.app.datadistribution.repository.StreamRepository;
 import com.app.datadistribution.repository.UserRepository;
@@ -101,6 +104,37 @@ public class DataCenterRecordServiceImpl {
     private final ProgramRepository programRepository;
     private final UserRepository userRepository;
 
+    @Autowired(required = false)
+    private LeadSourceRepository leadSourceRepository;
+
+    @Autowired(required = false)
+    private DataCenterDistributionService distributionService;
+
+    public void setLeadSourceRepository(LeadSourceRepository leadSourceRepository) {
+        this.leadSourceRepository = leadSourceRepository;
+    }
+
+    public void setDistributionService(DataCenterDistributionService distributionService) {
+        this.distributionService = distributionService;
+    }
+
+    @Transactional(readOnly = true)
+    public List<DataCenterRecordResponse.MasterRef> getActiveSourcesDropdown() throws UnauthorizedException {
+        accessService.getCurrentUser();
+        if (leadSourceRepository == null) {
+            return Collections.emptyList();
+        }
+        return leadSourceRepository.findAll().stream()
+                .filter(s -> s != null && !s.isDeleted() && s.isActive())
+                .sorted((a, b) -> String.valueOf(a.getName()).compareToIgnoreCase(String.valueOf(b.getName())))
+                .map(s -> DataCenterRecordResponse.MasterRef.builder()
+                        .id(s.getId())
+                        .name(s.getName())
+                        .code(s.getCode())
+                        .build())
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public DataCenterDashboardStatsResponse getDashboardStats(
             LocalDate fromDate,
@@ -133,11 +167,8 @@ public class DataCenterRecordServiceImpl {
         boolean canValStats = adminOrAll || authorities.contains(PermissionType.DATA_CENTER_VIEW_VALIDATION_STATS.name());
         boolean canComStats = adminOrAll || authorities.contains(PermissionType.DATA_CENTER_VIEW_COMMUNITY_STATS.name());
 
-        UUID scopedCollectorId = adminOrAll ? collectedByUserId
-                : (canColStats && !canValStats && !canComStats ? currentUser.getId() : collectedByUserId);
-
-        Specification<DataCenterRecord> baseFilter = buildBaseSpecification(
-                fromDate, toDate, batchId, scopedCollectorId, validatedByUserId, communityOwnerUserId,
+        Specification<DataCenterRecord> sharedFilter = buildBaseSpecification(
+                fromDate, toDate, batchId, collectedByUserId, validatedByUserId, communityOwnerUserId,
                 collectionSource, gradeId, boardId, streamId, courseTypeId, programId,
                 specialization, null, stage, validationStatus, null);
 
@@ -151,23 +182,42 @@ public class DataCenterRecordServiceImpl {
         Long readyForLeadTransfer = null;
         Long transferredToLeads = null;
 
-        if (canColStats || canValStats) {
-            if (canColStats) {
-                totalCollected = recordRepository.count(baseFilter);
-            }
-            pendingValidation = recordRepository.count(baseFilter.and((root, q, cb) ->
-                    cb.equal(root.get("validationStatus"), DataCenterValidationStatus.PENDING)));
-            validated = recordRepository.count(baseFilter.and((root, q, cb) ->
+        if (canColStats) {
+            Specification<DataCenterRecord> colFilter = adminOrAll
+                    ? sharedFilter
+                    : sharedFilter.and((root, q, cb) ->
+                            cb.equal(root.get("collectedByUser").get("id"), currentUser.getId()));
+            totalCollected = recordRepository.count(colFilter);
+        }
+
+        if (canValStats) {
+            Specification<DataCenterRecord> valAssignedFilter = adminOrAll
+                    ? sharedFilter
+                    : sharedFilter.and((root, q, cb) ->
+                            cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId()));
+            pendingValidation = recordRepository.count(valAssignedFilter.and((root, q, cb) -> cb.and(
+                    root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION),
+                    cb.equal(root.get("validationStatus"), DataCenterValidationStatus.PENDING))));
+            Specification<DataCenterRecord> validatedScopeFilter = adminOrAll
+                    ? sharedFilter
+                    : sharedFilter.and((root, q, cb) ->
+                            cb.equal(root.get("validatedByUser").get("id"), currentUser.getId()));
+            validated = recordRepository.count(validatedScopeFilter.and((root, q, cb) ->
                     cb.equal(root.get("validationStatus"), DataCenterValidationStatus.VALIDATED)));
-            wrongNumber = recordRepository.count(baseFilter.and((root, q, cb) ->
+            wrongNumber = recordRepository.count(valAssignedFilter.and((root, q, cb) ->
                     cb.equal(root.get("validationStatus"), DataCenterValidationStatus.WRONG_NUMBER)));
-            badData = recordRepository.count(baseFilter.and((root, q, cb) ->
+            badData = recordRepository.count(valAssignedFilter.and((root, q, cb) ->
                     cb.equal(root.get("validationStatus"), DataCenterValidationStatus.BAD)));
         }
 
         if (canComStats) {
-            Specification<DataCenterRecord> communityBase = baseFilter.and((root, q, cb) ->
-                    cb.equal(root.get("currentStage"), DataCenterStage.COMMUNITY));
+            Specification<DataCenterRecord> communityBase = sharedFilter.and((root, q, cb) -> cb.and(
+                    cb.equal(root.get("currentStage"), DataCenterStage.COMMUNITY),
+                    cb.equal(root.get("validationStatus"), DataCenterValidationStatus.VALIDATED)));
+            if (!adminOrAll) {
+                communityBase = communityBase.and((root, q, cb) ->
+                        cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId()));
+            }
             pendingCommunity = recordRepository.count(communityBase.and((root, q, cb) ->
                     root.get("communityStatus").in(
                             DataCenterCommunityStatus.PENDING, DataCenterCommunityStatus.IN_PROGRESS)));
@@ -210,9 +260,8 @@ public class DataCenterRecordServiceImpl {
                 DataCenterStage.COLLECTED, null, search);
 
         if (!adminOrAll) {
-            spec = spec.and((root, q, cb) -> cb.or(
-                    cb.equal(root.get("collectedByUser").get("id"), currentUser.getId()),
-                    cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
+            spec = spec.and((root, q, cb) ->
+                    cb.equal(root.get("collectedByUser").get("id"), currentUser.getId()));
         }
 
         return executePagedQuery(spec, DataCenterStage.COLLECTED, page, size, sortBy, sortDir, authorities);
@@ -225,7 +274,7 @@ public class DataCenterRecordServiceImpl {
             LocalDate fromDate, LocalDate toDate, UUID gradeId, UUID boardId, UUID streamId)
             throws UnauthorizedException {
 
-        accessService.getCurrentUser();
+        User currentUser = accessService.getCurrentUser();
         Set<String> authorities = accessService.getCurrentEffectiveAuthorities();
         accessService.requireAnyPermission(PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE, PermissionType.DATA_CENTER_VIEW_ALL);
 
@@ -234,13 +283,14 @@ public class DataCenterRecordServiceImpl {
                 gradeId, boardId, streamId, null, null, null, null,
                 null, validationStatus, search);
 
-        // Validation queue strictly includes COLLECTED and VALIDATION stages (never COMMUNITY unless Admin View All)
+        // Validation queue strictly includes COLLECTED and VALIDATION stages (never COMMUNITY)
+        spec = spec.and((root, q, cb) ->
+                root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION));
+
+        // Strict user-level isolation: non-admin Validators view ONLY records assigned to them
         if (!accessService.isAdminOrViewAll(authorities)) {
             spec = spec.and((root, q, cb) ->
-                    root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION));
-        } else {
-            spec = spec.and((root, q, cb) ->
-                    root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION));
+                    cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId()));
         }
 
         return executePagedQuery(spec, DataCenterStage.VALIDATION, page, size, sortBy, sortDir, authorities);
@@ -253,7 +303,7 @@ public class DataCenterRecordServiceImpl {
             LocalDate fromDate, LocalDate toDate, UUID gradeId, UUID boardId, UUID streamId,
             UUID courseTypeId, UUID programId) throws UnauthorizedException {
 
-        accessService.getCurrentUser();
+        User currentUser = accessService.getCurrentUser();
         Set<String> authorities = accessService.getCurrentEffectiveAuthorities();
         accessService.requireAnyPermission(PermissionType.DATA_CENTER_VIEW_COMMUNITY, PermissionType.DATA_CENTER_VIEW_ALL);
 
@@ -262,13 +312,19 @@ public class DataCenterRecordServiceImpl {
                 gradeId, boardId, streamId, courseTypeId, programId, null, null,
                 DataCenterStage.COMMUNITY, null, search);
 
-        spec = spec.and((root, q, cb) ->
-                cb.equal(root.get("validationStatus"), DataCenterValidationStatus.VALIDATED));
+        spec = spec.and((root, q, cb) -> cb.and(
+                cb.equal(root.get("validationStatus"), DataCenterValidationStatus.VALIDATED),
+                cb.notEqual(root.get("communityStatus"), DataCenterCommunityStatus.NOT_STARTED)));
         if (communityStatus != null) {
             spec = spec.and((root, q, cb) -> cb.equal(root.get("communityStatus"), communityStatus));
         }
         if (transferredToLead != null) {
             spec = spec.and((root, q, cb) -> cb.equal(root.get("transferredToLead"), transferredToLead));
+        }
+        // Strict user-level isolation: non-admin Community users view ONLY Community records assigned to them
+        if (!accessService.isAdminOrViewAll(authorities)) {
+            spec = spec.and((root, q, cb) ->
+                    cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId()));
         }
 
         return executePagedQuery(spec, DataCenterStage.COMMUNITY, page, size, sortBy, sortDir, authorities);
@@ -307,7 +363,7 @@ public class DataCenterRecordServiceImpl {
         return fieldSecurityService.sanitizeResponse(toResponse(record), record.getCurrentStage(), authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse createCollectedRecord(DataCenterRecordRequest request)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -328,6 +384,8 @@ public class DataCenterRecordServiceImpl {
         validateStateCityCombination(request.getState(), request.getCity());
         validateStateCityCombination(request.getPreferredStudyState(), request.getPreferredStudyCity());
 
+        LeadSource resolvedSource = resolveRequiredActiveSource(request);
+
         DataCenterRecord record = new DataCenterRecord();
         record.setRecordCode(generateUniqueRecordCode());
         record.setCurrentStage(DataCenterStage.COLLECTED);
@@ -340,11 +398,18 @@ public class DataCenterRecordServiceImpl {
                 ? request.getPhoneOwnershipType() : DataCenterPhoneOwnership.UNKNOWN);
         record.setCollectedByUser(currentUser);
         record.setCollectedAt(LocalDateTime.now());
-        record.setCurrentAssignedUser(currentUser);
+        record.setCurrentAssignedUser(null);
         record.setCreatedBy(currentUser.getUsername());
         record.setUpdatedBy(currentUser.getUsername());
 
         applyRequestFields(record, request, currentUser, false);
+        if (resolvedSource != null) {
+            record.setSource(resolvedSource);
+            record.setCollectionSource(resolvedSource.getName());
+            if (!hasText(record.getOriginalImportSource())) {
+                record.setOriginalImportSource(resolvedSource.getName());
+            }
+        }
         fieldSecurityService.validateMandatoryFieldsForStage(record, DataCenterStage.COLLECTED);
 
         DataCenterRecord saved = recordRepository.saveAndFlush(record);
@@ -355,10 +420,18 @@ public class DataCenterRecordServiceImpl {
         recordAudit(saved, DataCenterAuditActionType.CREATED, currentUser, null,
                 "Collected student record created (" + saved.getRecordCode() + ")");
 
+        if (distributionService != null) {
+            User assignedValidator = distributionService.distributeForValidationIfEnabled(
+                    saved, "COLLECTION_CREATE", currentUser);
+            if (assignedValidator != null) {
+                saved.setCurrentAssignedUser(assignedValidator);
+            }
+        }
+
         return fieldSecurityService.sanitizeResponse(toResponse(saved), saved.getCurrentStage(), authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse updateCollectedRecord(UUID id, DataCenterRecordRequest request)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -384,7 +457,7 @@ public class DataCenterRecordServiceImpl {
         return fieldSecurityService.sanitizeResponse(toResponse(saved), saved.getCurrentStage(), authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse updateValidationRecord(UUID id, DataCenterRecordRequest request)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -415,7 +488,7 @@ public class DataCenterRecordServiceImpl {
         return fieldSecurityService.sanitizeResponse(toResponse(saved), DataCenterStage.VALIDATION, authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse applyValidationOutcome(UUID id, DataCenterValidationDecisionRequest decision)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -445,28 +518,23 @@ public class DataCenterRecordServiceImpl {
             fieldSecurityService.validateFieldUpdates(record, decision.getUpdates(), DataCenterStage.VALIDATION, authorities);
             applyValidatedUpdatesWithPhoneAndLocationChecks(record, decision.getUpdates(), currentUser);
         }
-        if (decision.getValidationRemarks() != null) {
-            record.setValidationRemarks(decision.getValidationRemarks().trim());
-        }
-        if (decision.getRejectionReason() != null) {
-            record.setRejectionReason(decision.getRejectionReason().trim());
-        }
-
         DataCenterStage fromStage = record.getCurrentStage();
         DataCenterValidationStatus fromVal = record.getValidationStatus();
         DataCenterCommunityStatus fromCom = record.getCommunityStatus();
 
-        record.setValidatedByUser(currentUser);
-        record.setValidatedAt(LocalDateTime.now());
-        record.setLastContactedAt(LocalDateTime.now());
-        record.setUpdatedBy(currentUser.getUsername());
-
         DataCenterAuditActionType actionType;
         if (decision.getOutcome() == DataCenterValidationStatus.VALIDATED) {
-            // Backend independent enforcement of mandatory validation fields + State/City sync
-            validateStateCityCombination(record.getState(), record.getCity());
+            // Backend independent enforcement of mandatory validation fields + State/City sync BEFORE setting metadata or transitioning
             fieldSecurityService.validateMandatoryFieldsForStage(record, DataCenterStage.VALIDATION);
+            validateStateCityCombination(record.getState(), record.getCity());
 
+            if (decision.getValidationRemarks() != null) {
+                record.setValidationRemarks(decision.getValidationRemarks().trim());
+            }
+            record.setValidatedByUser(currentUser);
+            record.setValidatedAt(LocalDateTime.now());
+            record.setLastContactedAt(LocalDateTime.now());
+            record.setUpdatedBy(currentUser.getUsername());
             record.setCurrentStage(DataCenterStage.COMMUNITY);
             record.setValidationStatus(DataCenterValidationStatus.VALIDATED);
             if (record.getCommunityStatus() == DataCenterCommunityStatus.NOT_STARTED) {
@@ -476,12 +544,24 @@ public class DataCenterRecordServiceImpl {
             record.setCurrentAssignedUser(null); // Ready in Community queue unless explicitly assigned
             actionType = DataCenterAuditActionType.MARKED_VALIDATED;
         } else {
-            String effectiveReason = hasText(record.getRejectionReason())
-                    ? record.getRejectionReason()
-                    : record.getValidationRemarks();
+            String candidateRejection = decision.getRejectionReason() != null
+                    ? decision.getRejectionReason().trim() : record.getRejectionReason();
+            String candidateRemarks = decision.getValidationRemarks() != null
+                    ? decision.getValidationRemarks().trim() : record.getValidationRemarks();
+            String effectiveReason = hasText(candidateRejection) ? candidateRejection : candidateRemarks;
             if (!hasText(effectiveReason)) {
                 throw new BadRequestException("Reason or remark is required when marking a record as " + decision.getOutcome().name());
             }
+            if (decision.getValidationRemarks() != null) {
+                record.setValidationRemarks(candidateRemarks);
+            }
+            if (decision.getRejectionReason() != null) {
+                record.setRejectionReason(candidateRejection);
+            }
+            record.setValidatedByUser(currentUser);
+            record.setValidatedAt(LocalDateTime.now());
+            record.setLastContactedAt(LocalDateTime.now());
+            record.setUpdatedBy(currentUser.getUsername());
             record.setCurrentStage(DataCenterStage.VALIDATION);
             record.setValidationStatus(decision.getOutcome());
             actionType = decision.getOutcome() == DataCenterValidationStatus.WRONG_NUMBER
@@ -498,13 +578,21 @@ public class DataCenterRecordServiceImpl {
                 "Validation outcome set to " + decision.getOutcome().name()
                         + (hasText(decision.getRejectionReason()) ? " (" + decision.getRejectionReason() + ")" : ""));
 
+        if (decision.getOutcome() == DataCenterValidationStatus.VALIDATED && distributionService != null) {
+            User assignedCommunity = distributionService.distributeForCommunityIfEnabled(
+                    saved, "VALIDATION_APPROVED", currentUser);
+            if (assignedCommunity != null) {
+                saved.setCurrentAssignedUser(assignedCommunity);
+            }
+        }
+
         DataCenterStage responseStageView = accessService.isAdminOrViewAll(authorities)
                 ? saved.getCurrentStage()
                 : DataCenterStage.VALIDATION;
         return fieldSecurityService.sanitizeResponse(toResponse(saved), responseStageView, authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse updateCommunityRecord(UUID id, DataCenterRecordRequest request)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -537,7 +625,7 @@ public class DataCenterRecordServiceImpl {
         return fieldSecurityService.sanitizeResponse(toResponse(saved), DataCenterStage.COMMUNITY, authorities);
     }
 
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public DataCenterRecordResponse markCommunityComplete(UUID id, DataCenterCommunityCompletionRequest request)
             throws BadRequestException, UnauthorizedException {
         User currentUser = accessService.getCurrentUser();
@@ -741,15 +829,40 @@ public class DataCenterRecordServiceImpl {
         }
         if (!accessService.isAdminOrViewAll(authorities)) {
             if (stage == DataCenterStage.COLLECTED) {
-                spec = spec.and((root, q, cb) -> cb.or(
-                        cb.equal(root.get("collectedByUser").get("id"), currentUser.getId()),
-                        cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
+                spec = spec.and((root, q, cb) -> cb.and(
+                        cb.equal(root.get("currentStage"), DataCenterStage.COLLECTED),
+                        cb.equal(root.get("collectedByUser").get("id"), currentUser.getId())));
             } else if (stage == DataCenterStage.VALIDATION) {
-                spec = spec.and((root, q, cb) ->
-                        root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION));
+                spec = spec.and((root, q, cb) -> cb.and(
+                        root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION),
+                        cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
             } else if (stage == DataCenterStage.COMMUNITY) {
-                spec = spec.and((root, q, cb) ->
-                        cb.equal(root.get("currentStage"), DataCenterStage.COMMUNITY));
+                spec = spec.and((root, q, cb) -> cb.and(
+                        cb.equal(root.get("currentStage"), DataCenterStage.COMMUNITY),
+                        cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
+            } else {
+                boolean canCol = authorities.contains(PermissionType.DATA_CENTER_VIEW_COLLECTED.name());
+                boolean canVal = authorities.contains(PermissionType.DATA_CENTER_VIEW_VALIDATION_QUEUE.name());
+                boolean canCom = authorities.contains(PermissionType.DATA_CENTER_VIEW_COMMUNITY.name());
+                spec = spec.and((root, q, cb) -> {
+                    List<Predicate> allowed = new ArrayList<>();
+                    if (canCol) {
+                        allowed.add(cb.and(
+                                cb.equal(root.get("currentStage"), DataCenterStage.COLLECTED),
+                                cb.equal(root.get("collectedByUser").get("id"), currentUser.getId())));
+                    }
+                    if (canVal) {
+                        allowed.add(cb.and(
+                                root.get("currentStage").in(DataCenterStage.COLLECTED, DataCenterStage.VALIDATION),
+                                cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
+                    }
+                    if (canCom) {
+                        allowed.add(cb.and(
+                                cb.equal(root.get("currentStage"), DataCenterStage.COMMUNITY),
+                                cb.equal(root.get("currentAssignedUser").get("id"), currentUser.getId())));
+                    }
+                    return allowed.isEmpty() ? cb.disjunction() : cb.or(allowed.toArray(new Predicate[0]));
+                });
             }
         }
 
@@ -775,6 +888,7 @@ public class DataCenterRecordServiceImpl {
         if (Boolean.TRUE.equals(readable.get("grade"))) headers.add("Grade");
         if (Boolean.TRUE.equals(readable.get("board"))) headers.add("Board");
         if (Boolean.TRUE.equals(readable.get("stream"))) headers.add("Stream");
+        if (Boolean.TRUE.equals(readable.get("school"))) headers.add("School");
         if (Boolean.TRUE.equals(readable.get("course"))) headers.add("Course");
         if (Boolean.TRUE.equals(readable.get("program"))) headers.add("Program");
         if (Boolean.TRUE.equals(readable.get("specialization"))) headers.add("Specialization");
@@ -802,6 +916,7 @@ public class DataCenterRecordServiceImpl {
             if (Boolean.TRUE.equals(readable.get("grade"))) cells.add(csvCell(r.getGrade() != null ? r.getGrade().getName() : ""));
             if (Boolean.TRUE.equals(readable.get("board"))) cells.add(csvCell(r.getBoard() != null ? r.getBoard().getName() : ""));
             if (Boolean.TRUE.equals(readable.get("stream"))) cells.add(csvCell(r.getStream() != null ? r.getStream().getName() : ""));
+            if (Boolean.TRUE.equals(readable.get("school"))) cells.add(csvCell(r.getSchool()));
             if (Boolean.TRUE.equals(readable.get("course"))) cells.add(csvCell(r.getCourse() != null ? r.getCourse().getName() : ""));
             if (Boolean.TRUE.equals(readable.get("program"))) cells.add(csvCell(r.getProgram() != null ? r.getProgram().getName() : ""));
             if (Boolean.TRUE.equals(readable.get("specialization"))) cells.add(csvCell(r.getSpecialization()));
@@ -972,13 +1087,22 @@ public class DataCenterRecordServiceImpl {
         }
 
         if (request.getSpecialization() != null) record.setSpecialization(trimOrNull(request.getSpecialization()));
+        if (request.getSchool() != null) record.setSchool(trimOrNull(request.getSchool()));
         if (request.getStudentCategory() != null) record.setStudentCategory(trimOrNull(request.getStudentCategory()));
         if (request.getAcademicSession() != null) record.setAcademicSession(trimOrNull(request.getAcademicSession()));
         if (request.getAcademicYear() != null) record.setAcademicYear(trimOrNull(request.getAcademicYear()));
         if (request.getPassingYear() != null) record.setPassingYear(request.getPassingYear());
         if (request.getCurrentAcademicStatus() != null) record.setCurrentAcademicStatus(trimOrNull(request.getCurrentAcademicStatus()));
 
-        if (request.getCollectionSource() != null) record.setCollectionSource(trimOrNull(request.getCollectionSource()));
+        if (request.getSourceId() != null || request.getCollectionSource() != null) {
+            LeadSource matched = resolveOptionalOrValidatedActiveSource(request);
+            if (matched != null) {
+                record.setSource(matched);
+                record.setCollectionSource(matched.getName());
+            } else if (request.getCollectionSource() != null) {
+                record.setCollectionSource(trimOrNull(request.getCollectionSource()));
+            }
+        }
         if (!applyBasicContactFields && request.getOriginalImportSource() != null) {
             record.setOriginalImportSource(trimOrNull(request.getOriginalImportSource()));
         }
@@ -1191,12 +1315,15 @@ public class DataCenterRecordServiceImpl {
                                 .id(p.getId()).name(p.getName()).code(p.getCode()).build())
                         .toList() : Collections.emptyList())
                 .specialization(r.getSpecialization())
+                .school(r.getSchool())
                 .studentCategory(r.getStudentCategory())
                 .academicSession(r.getAcademicSession())
                 .academicYear(r.getAcademicYear())
                 .passingYear(r.getPassingYear())
                 .currentAcademicStatus(r.getCurrentAcademicStatus())
-                .collectionSource(r.getCollectionSource())
+                .source(r.getSource() != null ? DataCenterRecordResponse.MasterRef.builder()
+                        .id(r.getSource().getId()).name(r.getSource().getName()).code(r.getSource().getCode()).build() : null)
+                .collectionSource(r.getSource() != null ? r.getSource().getName() : r.getCollectionSource())
                 .originalImportSource(r.getOriginalImportSource())
                 .collectionCampaign(r.getCollectionCampaign())
                 .sourceRemarks(r.getSourceRemarks())
@@ -1239,6 +1366,36 @@ public class DataCenterRecordServiceImpl {
                 .name(!full.isEmpty() ? full : u.getUsername())
                 .username(u.getUsername())
                 .build();
+    }
+
+    private LeadSource resolveRequiredActiveSource(DataCenterRecordRequest request) throws BadRequestException {
+        if (leadSourceRepository == null) {
+            throw new BadRequestException("Source master repository is unavailable.");
+        }
+        LeadSource matched = resolveOptionalOrValidatedActiveSource(request);
+        if (matched == null) {
+            throw new BadRequestException("A valid active Source is required for Collected Data records.");
+        }
+        return matched;
+    }
+
+    private LeadSource resolveOptionalOrValidatedActiveSource(DataCenterRecordRequest request) throws BadRequestException {
+        if (request == null || leadSourceRepository == null) {
+            return null;
+        }
+        if (request.getSourceId() != null) {
+            return leadSourceRepository.findById(request.getSourceId())
+                    .filter(s -> !s.isDeleted() && s.isActive())
+                    .orElseThrow(() -> new BadRequestException("Selected Source does not exist or is inactive: " + request.getSourceId()));
+        }
+        if (hasText(request.getCollectionSource())) {
+            String raw = request.getCollectionSource().trim();
+            return leadSourceRepository.findByNameIgnoreCaseAndIsDeletedFalse(raw)
+                    .or(() -> leadSourceRepository.findByCodeIgnoreCaseAndIsDeletedFalse(raw))
+                    .filter(LeadSource::isActive)
+                    .orElseThrow(() -> new BadRequestException("Source '" + raw + "' does not match an active Source master."));
+        }
+        return null;
     }
 
     public String generateUniqueRecordCode() {
